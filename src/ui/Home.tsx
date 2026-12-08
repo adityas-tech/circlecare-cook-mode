@@ -1,7 +1,20 @@
 import { useState } from "react";
+import type { Recipe } from "../../shared/recipe";
 
-export function Home({ onSample }: { onSample: () => void }) {
-  const [note, setNote] = useState<string | null>(null);
+export function Home({
+  onSubmit,
+  onSample,
+  onOpen,
+  recent,
+  error,
+}: {
+  onSubmit: (url: string) => void;
+  onSample: () => void;
+  onOpen: (recipe: Recipe) => void;
+  recent: Recipe[];
+  error: string | null;
+}) {
+  const [url, setUrl] = useState("");
 
   return (
     <main className="home">
@@ -15,7 +28,7 @@ export function Home({ onSample }: { onSample: () => void }) {
         className="url-form"
         onSubmit={(event) => {
           event.preventDefault();
-          setNote("Links aren’t connected yet. Try the sample dish.");
+          onSubmit(url);
         }}
       >
         <label htmlFor="url">Video link</label>
@@ -27,12 +40,41 @@ export function Home({ onSample }: { onSample: () => void }) {
           autoComplete="off"
           placeholder="youtube.com or instagram.com/reel"
           spellCheck={false}
+          value={url}
+          onChange={(event) => setUrl(event.target.value)}
         />
         <button type="submit">Make it cookable</button>
-        {note ? <p className="form-note">{note}</p> : null}
+        {error ? <p className="form-note">{error}</p> : null}
       </form>
       <button type="button" className="text-button" onClick={onSample}>
         Try a sample dish
+      </button>
+      {recent.length > 0 ? (
+        <section className="recent">
+          <h2>Already cooked</h2>
+          <ul>
+            {recent.map((recipe) => (
+              <li key={recipe.id}>
+                <button type="button" onClick={() => onOpen(recipe)}>
+                  <strong>{recipe.dishName}</strong>
+                  <span>{recipe.readFrom}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+    </main>
+  );
+}
+
+export function Working({ stage, onCancel }: { stage: string; onCancel: () => void }) {
+  return (
+    <main className="home">
+      <p className="kicker">Working</p>
+      <h1 className="dish">{stage}</h1>
+      <button type="button" className="text-button" onClick={onCancel}>
+        Cancel
       </button>
     </main>
   );

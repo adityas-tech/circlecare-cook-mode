@@ -1,10 +1,23 @@
 import { useEffect, useState } from "react";
 import { defaultProgress, type CookProgress, type Recipe } from "../shared/recipe";
+import { parseVideoUrl } from "../shared/url";
 import { sampleRecipe } from "./fixture";
-import { clearActive, loadActiveRecipe, loadProgress, rememberRecipe, saveProgress } from "./progress";
+import { clearActive, listRecent, loadActiveRecipe, loadProgress, rememberRecipe, saveProgress } from "./progress";
 import { Cook, Done } from "./ui/Cook";
-import { Home } from "./ui/Home";
+import { Home, Working } from "./ui/Home";
 import { NotARecipe, Prep } from "./ui/Prep";
+
+type SourceResponse = {
+  videoId: string;
+  title: string;
+  author: string | null;
+  durationSec: number | null;
+  thumbnail: string | null;
+  description: string;
+  captions: Array<{ startSec: number; text: string }>;
+  captionText: string;
+  url: string;
+};
 
 export function App() {
   const [recipe, setRecipe] = useState<Recipe | null>(() => loadActiveRecipe());
@@ -13,6 +26,10 @@ export function App() {
     if (!active) return null;
     return loadProgress(active.id) ?? defaultProgress(active);
   });
+  const [stage, setStage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [recent, setRecent] = useState<Recipe[]>(() => listRecent());
+  const [cancel, setCancel] = useState<AbortController | null>(null);
 
   useEffect(() => {
     if (!recipe || !progress) return;
@@ -21,13 +38,54 @@ export function App() {
 
   function openRecipe(next: Recipe) {
     rememberRecipe(next);
+    setRecent(listRecent());
     setRecipe(next);
     setProgress(loadProgress(next.id) ?? defaultProgress(next));
+    setError(null);
   }
 
   function goHome() {
     clearActive();
     setRecipe(null);
+    setStage(null);
+  }
+
+  function stop() {
+    cancel?.abort();
+    setCancel(null);
+    setStage(null);
+  }
+
+  async function submit(url: string) {
+    const parsed = parseVideoUrl(url);
+    if (!parsed.ok) {
+      setError(parsed.error);
+      return;
+    }
+    if (parsed.platform === "instagram") {
+      setError("Instagram isn't connected yet.");
+      return;
+    }
+
+    const controller = new AbortController();
+    setCancel(controller);
+    setError(null);
+    setStage("Reading the title and captions");
+    try {
+      const source = await postJson<SourceResponse>("/api/source", { url: parsed.url }, controller.signal);
+      if (controller.signal.aborted) return;
+      setStage("Writing the recipe");
+      const structured = await postJson<{ recipe: Recipe }>("/api/structure", { source }, controller.signal);
+      if (controller.signal.aborted) return;
+      setStage(null);
+      openRecipe(structured.recipe);
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      setStage(null);
+      setError(err instanceof Error ? err.message : "Couldn't read that link.");
+    } finally {
+      setCancel(null);
+    }
   }
 
   function patch(partial: Partial<CookProgress>) {
@@ -44,8 +102,18 @@ export function App() {
     });
   }
 
+  if (stage) return <Working stage={stage} onCancel={stop} />;
+
   if (!recipe || !progress) {
-    return <Home onSample={() => openRecipe(sampleRecipe)} />;
+    return (
+      <Home
+        onSubmit={(url) => void submit(url)}
+        onSample={() => openRecipe(sampleRecipe)}
+        onOpen={openRecipe}
+        recent={recent}
+        error={error}
+      />
+    );
   }
 
   if (recipe.notARecipe.flag) {
@@ -79,7 +147,7 @@ export function App() {
   return (
     <Cook
       recipe={recipe}
-      stepIndex={Math.min(progress.stepIndex, recipe.steps.length - 1)}
+      stepIndex={Math.min(progress.stepIndex, Math.max(recipe.steps.length - 1, 0))}
       checked={progress.checked}
       servings={progress.servings}
       onToggle={toggle}
@@ -88,4 +156,18 @@ export function App() {
       onDone={() => patch({ screen: "done" })}
     />
   );
+}
+
+async function postJson<T>(path: string, body: unknown, signal: AbortSignal): Promise<T> {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
+  const data = (await response.json().catch(() => null)) as { error?: string } | null;
+  if (!response.ok) {
+    throw new Error(data?.error || "Couldn't read that link. It may be private, region-locked, or removed.");
+  }
+  return data as T;
 }

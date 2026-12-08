@@ -133,6 +133,29 @@ h1, .dish {
 
 .form-note { margin: 0; color: var(--warn); }
 
+.recent { margin-top: 36px; }
+.recent h2 {
+  margin: 0 0 8px;
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+.recent ul { list-style: none; margin: 0; padding: 0; }
+.recent button {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.recent span { color: var(--ink-soft); font-size: 0.92rem; }
+
 .text-button {
   border: 0;
   background: transparent;

@@ -7,6 +7,33 @@ const ACTIVE = "cook-mode:active";
 export function rememberRecipe(recipe: Recipe) {
   localStorage.setItem(recipeKey(recipe.id), JSON.stringify(recipe));
   localStorage.setItem(ACTIVE, recipe.id);
+  const ids = listRecentIds().filter((id) => id !== recipe.id);
+  ids.unshift(recipe.id);
+  localStorage.setItem("cook-mode:recent", JSON.stringify(ids.slice(0, 6)));
+}
+
+export function listRecent(): Recipe[] {
+  return listRecentIds()
+    .map((id) => loadStored(id))
+    .filter((recipe): recipe is Recipe => recipe != null);
+}
+
+function listRecentIds(): string[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem("cook-mode:recent") || "[]");
+    return Array.isArray(parsed) ? parsed.filter((id) => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function loadStored(id: string): Recipe | null {
+  try {
+    const raw = localStorage.getItem(recipeKey(id));
+    return raw ? (JSON.parse(raw) as Recipe) : null;
+  } catch {
+    return null;
+  }
 }
 
 export function clearActive() {
