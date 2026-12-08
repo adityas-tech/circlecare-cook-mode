@@ -6,10 +6,12 @@
     "moduleResolution": "bundler",
     "strict": true,
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "skipLibCheck": true,
     "types": ["node"],
     "noUnusedLocals": true,
     "noUnusedParameters": true
   },
-  "include": ["server"]
+  "include": ["server", "shared"],
+  "exclude": ["shared/**/*.test.ts"]
 }

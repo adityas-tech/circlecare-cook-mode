@@ -17,3 +17,5 @@ The app is at http://localhost:5173. The API is at http://localhost:8787.
 Try a sample dish from the home screen to walk Prep and Cook without a video link. Refresh keeps your step.
 
 `OPENROUTER_API_KEY` is required once recipe structuring is wired. Do not commit `.env`.
+
+`POST /api/source` with `{ "url": "..." }` returns a YouTube title, description, and captions. It does not call a model. Instagram is recognized and refused until that path exists.
