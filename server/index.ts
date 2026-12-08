@@ -5,6 +5,7 @@ import { parseVideoUrl } from "../shared/url.ts";
 import { loadEnv } from "./env.ts";
 import { openStore, spendGuard } from "./store.ts";
 import { structureFromYoutube } from "./structure.ts";
+import { fillFromAudio, isThin } from "./transcribe.ts";
 import { fetchYoutubeSource, SourceError, type YoutubeSource } from "./youtube.ts";
 
 loadEnv();
@@ -13,6 +14,20 @@ const store = openStore();
 const app = new Hono();
 
 app.get("/api/health", (c) => c.json({ ok: true, service: "cook-mode" }));
+
+app.post("/api/transcribe", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const source = readSource(body && typeof body === "object" && "source" in body ? body.source : null);
+  if (!source) return c.json({ error: "Missing video text." }, 400);
+  if (!isThin(source)) return c.json({ source, transcribed: false });
+  try {
+    const filled = await fillFromAudio(source);
+    return c.json({ source: filled, transcribed: true });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Couldn't transcribe the audio.";
+    return c.json({ error: message }, 502);
+  }
+});
 
 app.post("/api/structure", async (c) => {
   const body = await c.req.json().catch(() => null);
@@ -47,7 +62,8 @@ app.post("/api/recipe", async (c) => {
   if (blocked) return c.json({ error: blocked }, 429);
 
   try {
-    const source = await fetchYoutubeSource(parsed.videoId);
+    const fetched = await fetchYoutubeSource(parsed.videoId);
+    const source = await fillFromAudio(fetched);
     const structured = await structureFromYoutube(source);
     store.saveRecipe(parsed.videoId, structured.recipe, structured.cost.usd, clientIp(c));
     return c.json({ ...structured, cached: false });

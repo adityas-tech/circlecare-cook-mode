@@ -10,7 +10,7 @@
     "build": "vite build",
     "start": "tsx server/index.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.server.json",
-    "test": "tsx shared/url.test.ts && tsx shared/validate.test.ts && tsx server/store.test.ts"
+    "test": "tsx shared/url.test.ts && tsx shared/validate.test.ts && tsx server/store.test.ts && tsx server/transcribe.test.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",

@@ -32,6 +32,19 @@ export async function withDownloadedAudio<T>(url: string, run: (file: string) =>
   }
 }
 
+export function toCompactMp3(input: string, output: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn("ffmpeg", ["-y", "-i", input, "-ac", "1", "-ar", "16000", "-b:a", "32k", output], {
+      stdio: "ignore",
+    });
+    child.on("error", () => reject(new Error("Couldn't prepare the audio.")));
+    child.on("close", (code) => {
+      if (code === 0) resolve();
+      else reject(new Error("Couldn't prepare the audio."));
+    });
+  });
+}
+
 export function ytDlpAvailable(): Promise<boolean> {
   return new Promise((resolve) => {
     const child = spawn("yt-dlp", ["--version"], { stdio: "ignore" });

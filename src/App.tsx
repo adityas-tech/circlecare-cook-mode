@@ -71,8 +71,15 @@ export function App() {
         openRecipe(first.recipe);
         return;
       }
+      let source = first.source;
+      if (isThinSource(source)) {
+        setStage("Transcribing audio");
+        const heard = await postJson<{ source: Record<string, unknown> }>("/api/transcribe", { source }, controller.signal);
+        if (controller.signal.aborted) return;
+        source = heard.source;
+      }
       setStage("Writing the recipe");
-      const structured = await postJson<{ recipe: Recipe }>("/api/structure", { source: first.source }, controller.signal);
+      const structured = await postJson<{ recipe: Recipe }>("/api/structure", { source }, controller.signal);
       if (controller.signal.aborted) return;
       setStage(null);
       openRecipe(structured.recipe);
@@ -153,6 +160,11 @@ export function App() {
       onDone={() => patch({ screen: "done" })}
     />
   );
+}
+
+function isThinSource(source: Record<string, unknown>): boolean {
+  const text = `${source.description ?? ""} ${source.captionText ?? ""}`;
+  return text.split(/\s+/).filter(Boolean).length < 80;
 }
 
 async function postJson<T>(path: string, body: unknown, signal: AbortSignal): Promise<T> {

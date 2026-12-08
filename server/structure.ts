@@ -83,7 +83,12 @@ export async function structureFromYoutube(source: YoutubeSource): Promise<{ rec
           durationSec: source.durationSec,
           thumbnail: source.thumbnail,
         },
-        readFrom: source.captions.length > 0 ? "YouTube captions and description" : "YouTube description",
+        readFrom:
+        source.captionLanguage === "transcript"
+          ? "Audio"
+          : source.captions.length > 0
+            ? "YouTube captions and description"
+            : "YouTube description",
         ...draft.draft,
       },
     };
