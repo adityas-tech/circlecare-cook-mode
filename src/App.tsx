@@ -7,17 +7,9 @@ import { Cook, Done } from "./ui/Cook";
 import { Home, Working } from "./ui/Home";
 import { NotARecipe, Prep } from "./ui/Prep";
 
-type SourceResponse = {
-  videoId: string;
-  title: string;
-  author: string | null;
-  durationSec: number | null;
-  thumbnail: string | null;
-  description: string;
-  captions: Array<{ startSec: number; text: string }>;
-  captionText: string;
-  url: string;
-};
+type SourceBody =
+  | { cached: true; recipe: Recipe }
+  | { cached: false; source: Record<string, unknown> };
 
 export function App() {
   const [recipe, setRecipe] = useState<Recipe | null>(() => loadActiveRecipe());
@@ -72,10 +64,15 @@ export function App() {
     setError(null);
     setStage("Reading the title and captions");
     try {
-      const source = await postJson<SourceResponse>("/api/source", { url: parsed.url }, controller.signal);
+      const first = await postJson<SourceBody>("/api/source", { url: parsed.url }, controller.signal);
       if (controller.signal.aborted) return;
+      if (first.cached) {
+        setStage(null);
+        openRecipe(first.recipe);
+        return;
+      }
       setStage("Writing the recipe");
-      const structured = await postJson<{ recipe: Recipe }>("/api/structure", { source }, controller.signal);
+      const structured = await postJson<{ recipe: Recipe }>("/api/structure", { source: first.source }, controller.signal);
       if (controller.signal.aborted) return;
       setStage(null);
       openRecipe(structured.recipe);

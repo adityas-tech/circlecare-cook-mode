@@ -1,11 +1,14 @@
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
+import type { Recipe } from "../shared/recipe.ts";
 import { parseVideoUrl } from "../shared/url.ts";
 import { loadEnv } from "./env.ts";
+import { openStore, spendGuard } from "./store.ts";
 import { structureFromYoutube } from "./structure.ts";
 import { fetchYoutubeSource, SourceError, type YoutubeSource } from "./youtube.ts";
 
 loadEnv();
+const store = openStore();
 
 const app = new Hono();
 
@@ -15,9 +18,14 @@ app.post("/api/structure", async (c) => {
   const body = await c.req.json().catch(() => null);
   const source = readSource(body && typeof body === "object" && "source" in body ? body.source : null);
   if (!source) return c.json({ error: "Missing video text." }, 400);
+  const cached = store.getRecipe(source.videoId);
+  if (cached) return c.json(cacheHit(cached));
+  const blocked = spendGuard(store, clientIp(c));
+  if (blocked) return c.json({ error: blocked }, 429);
   try {
     const structured = await structureFromYoutube(source);
-    return c.json(structured);
+    store.saveRecipe(source.videoId, structured.recipe, structured.cost.usd, clientIp(c));
+    return c.json({ ...structured, cached: false });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Couldn't write a recipe from that video.";
     return c.json({ error: message }, 502);
@@ -33,10 +41,16 @@ app.post("/api/recipe", async (c) => {
     return c.json({ error: "Instagram isn't connected yet." }, 501);
   }
 
+  const cached = store.getRecipe(parsed.videoId);
+  if (cached) return c.json(cacheHit(cached));
+  const blocked = spendGuard(store, clientIp(c));
+  if (blocked) return c.json({ error: blocked }, 429);
+
   try {
     const source = await fetchYoutubeSource(parsed.videoId);
     const structured = await structureFromYoutube(source);
-    return c.json(structured);
+    store.saveRecipe(parsed.videoId, structured.recipe, structured.cost.usd, clientIp(c));
+    return c.json({ ...structured, cached: false });
   } catch (error) {
     if (error instanceof SourceError) return c.json({ error: error.message }, error.status as 400);
     const message = error instanceof Error ? error.message : "Couldn't write a recipe from that video.";
@@ -53,9 +67,14 @@ app.post("/api/source", async (c) => {
     return c.json({ error: "Instagram isn't connected yet." }, 501);
   }
 
+  const cached = store.getRecipe(parsed.videoId);
+  if (cached) return c.json(cacheHit(cached));
+  const blocked = spendGuard(store, clientIp(c));
+  if (blocked) return c.json({ error: blocked }, 429);
+
   try {
     const source = await fetchYoutubeSource(parsed.videoId);
-    return c.json(source);
+    return c.json({ cached: false, source });
   } catch (error) {
     if (error instanceof SourceError) {
       return c.json({ error: error.message }, error.status as 400);
@@ -66,6 +85,19 @@ app.post("/api/source", async (c) => {
     );
   }
 });
+
+function clientIp(c: { req: { header: (name: string) => string | undefined } }) {
+  return c.req.header("x-forwarded-for")?.split(",")[0].trim() || "local";
+}
+
+function cacheHit(recipe: Recipe) {
+  console.log(`cache hit video=${recipe.source.videoId}`);
+  return {
+    cached: true as const,
+    recipe,
+    cost: { model: "cache", promptTokens: 0, completionTokens: 0, usd: 0 },
+  };
+}
 
 function readSource(value: unknown): YoutubeSource | null {
   if (!value || typeof value !== "object") return null;
