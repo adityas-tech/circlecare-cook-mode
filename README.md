@@ -1,0 +1,17 @@
+# Cook Mode
+
+A YouTube or Instagram recipe video, turned into something you can cook from: an ingredient checklist, then one step at a time.
+
+This is a Circle Health assignment. The product spec is in [PRD.md](PRD.md).
+
+## Run locally
+
+```bash
+pnpm install
+cp .env.example .env
+pnpm dev
+```
+
+The app is at http://localhost:5173. The API is at http://localhost:8787.
+
+`OPENROUTER_API_KEY` is required once recipe structuring is wired. Do not commit `.env`.
