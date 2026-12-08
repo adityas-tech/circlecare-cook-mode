@@ -54,15 +54,10 @@ export function App() {
       setError(parsed.error);
       return;
     }
-    if (parsed.platform === "instagram") {
-      setError("Instagram isn't connected yet.");
-      return;
-    }
-
     const controller = new AbortController();
     setCancel(controller);
     setError(null);
-    setStage("Reading the title and captions");
+    setStage(parsed.platform === "instagram" ? "Reading the reel" : "Reading the title and captions");
     try {
       const first = await postJson<SourceBody>("/api/source", { url: parsed.url }, controller.signal);
       if (controller.signal.aborted) return;

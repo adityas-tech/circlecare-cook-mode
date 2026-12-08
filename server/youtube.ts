@@ -4,7 +4,7 @@ export type CaptionLine = {
 };
 
 export type YoutubeSource = {
-  platform: "youtube";
+  platform: "youtube" | "instagram";
   videoId: string;
   url: string;
   title: string;

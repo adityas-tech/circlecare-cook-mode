@@ -73,7 +73,7 @@ export async function structureFromYoutube(source: YoutubeSource): Promise<{ rec
     return {
       cost,
       recipe: {
-        id: `yt-${source.videoId}`,
+        id: `${source.platform === "instagram" ? "ig" : "yt"}-${source.videoId}`,
         source: {
           platform: "youtube",
           url: source.url,
@@ -83,12 +83,7 @@ export async function structureFromYoutube(source: YoutubeSource): Promise<{ rec
           durationSec: source.durationSec,
           thumbnail: source.thumbnail,
         },
-        readFrom:
-        source.captionLanguage === "transcript"
-          ? "Audio"
-          : source.captions.length > 0
-            ? "YouTube captions and description"
-            : "YouTube description",
+        readFrom: describeSource(source),
         ...draft.draft,
       },
     };
@@ -109,6 +104,19 @@ ${source.description.slice(0, 4000) || "(none)"}
 
 Captions, with start time in seconds:
 ${lines || "(none)"}`;
+}
+
+function describeSource(source: YoutubeSource): string {
+  const heard = source.captionLanguage === "transcript";
+  const wrote = source.description.trim().split(/\s+/).filter(Boolean).length > 12;
+  if (source.platform === "instagram") {
+    if (heard && wrote) return "Reel caption and audio";
+    if (heard) return "Audio";
+    return "Reel caption";
+  }
+  if (heard) return "Audio";
+  if (source.captions.length > 0) return "YouTube captions and description";
+  return "YouTube description";
 }
 
 function compressCaptions(lines: YoutubeSource["captions"]): string {

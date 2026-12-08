@@ -2,6 +2,7 @@ import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import type { Recipe } from "../shared/recipe.ts";
 import { parseVideoUrl } from "../shared/url.ts";
+import { fetchInstagramSource } from "./instagram.ts";
 import { loadEnv } from "./env.ts";
 import { openStore, spendGuard } from "./store.ts";
 import { structureFromYoutube } from "./structure.ts";
@@ -33,13 +34,14 @@ app.post("/api/structure", async (c) => {
   const body = await c.req.json().catch(() => null);
   const source = readSource(body && typeof body === "object" && "source" in body ? body.source : null);
   if (!source) return c.json({ error: "Missing video text." }, 400);
-  const cached = store.getRecipe(source.videoId);
+  const key = cacheKey(source.platform, source.videoId);
+  const cached = store.getRecipe(key) ?? (source.platform === "youtube" ? store.getRecipe(source.videoId) : null);
   if (cached) return c.json(cacheHit(cached));
   const blocked = spendGuard(store, clientIp(c));
   if (blocked) return c.json({ error: blocked }, 429);
   try {
     const structured = await structureFromYoutube(source);
-    store.saveRecipe(source.videoId, structured.recipe, structured.cost.usd, clientIp(c));
+    store.saveRecipe(key, structured.recipe, structured.cost.usd, clientIp(c));
     return c.json({ ...structured, cached: false });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Couldn't write a recipe from that video.";
@@ -52,20 +54,18 @@ app.post("/api/recipe", async (c) => {
   const raw = body && typeof body === "object" && "url" in body ? String(body.url ?? "") : "";
   const parsed = parseVideoUrl(raw);
   if (!parsed.ok) return c.json({ error: parsed.error }, 400);
-  if (parsed.platform === "instagram") {
-    return c.json({ error: "Instagram isn't connected yet." }, 501);
-  }
 
-  const cached = store.getRecipe(parsed.videoId);
+  const key = cacheKey(parsed.platform, parsed.videoId);
+  const cached = store.getRecipe(key) ?? (parsed.platform === "youtube" ? store.getRecipe(parsed.videoId) : null);
   if (cached) return c.json(cacheHit(cached));
   const blocked = spendGuard(store, clientIp(c));
   if (blocked) return c.json({ error: blocked }, 429);
 
   try {
-    const fetched = await fetchYoutubeSource(parsed.videoId);
+    const fetched = await fetchSource(parsed);
     const source = await fillFromAudio(fetched);
     const structured = await structureFromYoutube(source);
-    store.saveRecipe(parsed.videoId, structured.recipe, structured.cost.usd, clientIp(c));
+    store.saveRecipe(key, structured.recipe, structured.cost.usd, clientIp(c));
     return c.json({ ...structured, cached: false });
   } catch (error) {
     if (error instanceof SourceError) return c.json({ error: error.message }, error.status as 400);
@@ -79,17 +79,15 @@ app.post("/api/source", async (c) => {
   const raw = body && typeof body === "object" && "url" in body ? String(body.url ?? "") : "";
   const parsed = parseVideoUrl(raw);
   if (!parsed.ok) return c.json({ error: parsed.error }, 400);
-  if (parsed.platform === "instagram") {
-    return c.json({ error: "Instagram isn't connected yet." }, 501);
-  }
 
-  const cached = store.getRecipe(parsed.videoId);
+  const key = cacheKey(parsed.platform, parsed.videoId);
+  const cached = store.getRecipe(key) ?? (parsed.platform === "youtube" ? store.getRecipe(parsed.videoId) : null);
   if (cached) return c.json(cacheHit(cached));
   const blocked = spendGuard(store, clientIp(c));
   if (blocked) return c.json({ error: blocked }, 429);
 
   try {
-    const source = await fetchYoutubeSource(parsed.videoId);
+    const source = await fetchSource(parsed);
     return c.json({ cached: false, source });
   } catch (error) {
     if (error instanceof SourceError) {
@@ -101,6 +99,15 @@ app.post("/api/source", async (c) => {
     );
   }
 });
+
+function cacheKey(platform: string, videoId: string) {
+  return `${platform}:${videoId}`;
+}
+
+async function fetchSource(parsed: { platform: "youtube" | "instagram"; videoId: string; url: string }) {
+  if (parsed.platform === "instagram") return fetchInstagramSource(parsed.videoId, parsed.url);
+  return fetchYoutubeSource(parsed.videoId);
+}
 
 function clientIp(c: { req: { header: (name: string) => string | undefined } }) {
   return c.req.header("x-forwarded-for")?.split(",")[0].trim() || "local";
@@ -120,7 +127,7 @@ function readSource(value: unknown): YoutubeSource | null {
   const row = value as Partial<YoutubeSource>;
   if (!row.videoId || !row.title) return null;
   return {
-    platform: "youtube",
+    platform: row.platform === "instagram" ? "instagram" : "youtube",
     videoId: row.videoId,
     url: row.url || `https://www.youtube.com/watch?v=${row.videoId}`,
     title: row.title,
