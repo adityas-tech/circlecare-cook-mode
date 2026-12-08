@@ -16,9 +16,23 @@ The app is at http://localhost:5173. The API is at http://localhost:8787.
 
 Try a sample dish from the home screen to walk Prep and Cook without a video link. Refresh keeps your step.
 
+The spec is [PRD.md](PRD.md). What was tested is [TESTSET.md](TESTSET.md). The one-page reasoning is [WRITEUP.md](WRITEUP.md).
+
 `OPENROUTER_API_KEY` is required once recipe structuring is wired. Do not commit `.env`.
 
 Captionless videos need `yt-dlp` and `ffmpeg` on the PATH. The Docker image includes both.
+
+## Deploy
+
+The live app is one container. After `fly auth login`:
+
+```bash
+fly launch --copy-config --yes
+fly secrets set OPENROUTER_API_KEY=... OPENROUTER_MODEL=google/gemini-2.5-flash-lite DAILY_SPEND_CAP_USD=2
+fly deploy
+```
+
+Do not put the key in the repo.
 
 `POST /api/source` with `{ "url": "..." }` returns a YouTube title, description, and captions. It does not call a model.
 
