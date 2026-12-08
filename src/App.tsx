@@ -72,6 +72,12 @@ export function App() {
         const heard = await postJson<{ source: Record<string, unknown> }>("/api/transcribe", { source }, controller.signal);
         if (controller.signal.aborted) return;
         source = heard.source;
+        if (isThinSource(source)) {
+          setStage("Looking at a few frames");
+          const seen = await postJson<{ source: Record<string, unknown> }>("/api/frames", { source }, controller.signal);
+          if (controller.signal.aborted) return;
+          source = seen.source;
+        }
       }
       setStage("Writing the recipe");
       const structured = await postJson<{ recipe: Recipe }>("/api/structure", { source }, controller.signal);

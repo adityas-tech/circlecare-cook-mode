@@ -22,4 +22,4 @@ Captionless videos need `yt-dlp` and `ffmpeg` on the PATH. The Docker image incl
 
 `POST /api/source` with `{ "url": "..." }` returns a YouTube title, description, and captions. It does not call a model.
 
-`POST /api/recipe` turns that text into a recipe. A captioned video costs well under a cent on the pinned model. The same video again is free for 14 days. A daily spend cap refuses new work before it can drain the key. A public Instagram reel is read from its caption first, then from audio if the caption is thin. A private or blocked reel fails in words, not a fake recipe.
+`POST /api/recipe` turns that text into a recipe. A captioned video costs well under a cent on the pinned model. The same video again is free for 14 days. A daily spend cap refuses new work before it can drain the key. A public Instagram reel is read from its caption first, then from audio if the caption is thin. If there is still almost no text, the app looks at six frames once. A talking YouTube video never takes that path. A private or blocked reel fails in words, not a fake recipe.

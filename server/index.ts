@@ -2,6 +2,7 @@ import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import type { Recipe } from "../shared/recipe.ts";
 import { parseVideoUrl } from "../shared/url.ts";
+import { addFrameText } from "./frames.ts";
 import { fetchInstagramSource } from "./instagram.ts";
 import { loadEnv } from "./env.ts";
 import { openStore, spendGuard } from "./store.ts";
@@ -15,6 +16,15 @@ const store = openStore();
 const app = new Hono();
 
 app.get("/api/health", (c) => c.json({ ok: true, service: "cook-mode" }));
+
+app.post("/api/frames", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const source = readSource(body && typeof body === "object" && "source" in body ? body.source : null);
+  if (!source) return c.json({ error: "Missing video text." }, 400);
+  if (!isThin(source)) return c.json({ source, looked: false });
+  const filled = await addFrameText(source);
+  return c.json({ source: filled, looked: filled.captionLanguage === "frames" });
+});
 
 app.post("/api/transcribe", async (c) => {
   const body = await c.req.json().catch(() => null);
@@ -63,7 +73,8 @@ app.post("/api/recipe", async (c) => {
 
   try {
     const fetched = await fetchSource(parsed);
-    const source = await fillFromAudio(fetched);
+    let source = await fillFromAudio(fetched);
+    if (isThin(source)) source = await addFrameText(source);
     const structured = await structureFromYoutube(source);
     store.saveRecipe(key, structured.recipe, structured.cost.usd, clientIp(c));
     return c.json({ ...structured, cached: false });

@@ -109,6 +109,7 @@ ${lines || "(none)"}`;
 function describeSource(source: YoutubeSource): string {
   const heard = source.captionLanguage === "transcript";
   const wrote = source.description.trim().split(/\s+/).filter(Boolean).length > 12;
+  if (source.captionLanguage === "frames") return "A few frames";
   if (source.platform === "instagram") {
     if (heard && wrote) return "Reel caption and audio";
     if (heard) return "Audio";

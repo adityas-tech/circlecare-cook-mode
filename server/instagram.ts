@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { commandEnv } from "./bin.ts";
 import { SourceError, type YoutubeSource } from "./youtube.ts";
 
 export async function fetchInstagramSource(videoId: string, url: string): Promise<YoutubeSource> {
@@ -24,6 +25,7 @@ function dump(url: string): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     const child = spawn("yt-dlp", ["--skip-download", "--no-warnings", "--no-playlist", "--dump-single-json", url], {
       stdio: ["ignore", "pipe", "pipe"],
+      env: commandEnv(),
     });
     let stdout = "";
     let stderr = "";

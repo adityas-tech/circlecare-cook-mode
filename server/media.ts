@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { commandEnv } from "./bin.ts";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -36,6 +37,7 @@ export function toCompactMp3(input: string, output: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn("ffmpeg", ["-y", "-i", input, "-ac", "1", "-ar", "16000", "-b:a", "32k", output], {
       stdio: "ignore",
+      env: commandEnv(),
     });
     child.on("error", () => reject(new Error("Couldn't prepare the audio.")));
     child.on("close", (code) => {
@@ -47,7 +49,7 @@ export function toCompactMp3(input: string, output: string): Promise<void> {
 
 export function ytDlpAvailable(): Promise<boolean> {
   return new Promise((resolve) => {
-    const child = spawn("yt-dlp", ["--version"], { stdio: "ignore" });
+    const child = spawn("yt-dlp", ["--version"], { stdio: "ignore", env: commandEnv() });
     child.on("error", () => resolve(false));
     child.on("close", (code) => resolve(code === 0));
   });
@@ -55,7 +57,7 @@ export function ytDlpAvailable(): Promise<boolean> {
 
 function runYtDlp(args: string[]): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = spawn("yt-dlp", args, { stdio: ["ignore", "ignore", "pipe"] });
+    const child = spawn("yt-dlp", args, { stdio: ["ignore", "ignore", "pipe"], env: commandEnv() });
     let stderr = "";
     child.stderr.on("data", (chunk) => {
       stderr += String(chunk);
