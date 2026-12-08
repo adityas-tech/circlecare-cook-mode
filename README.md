@@ -14,4 +14,6 @@ pnpm dev
 
 The app is at http://localhost:5173. The API is at http://localhost:8787.
 
+Try a sample dish from the home screen to walk Prep and Cook without a video link. Refresh keeps your step.
+
 `OPENROUTER_API_KEY` is required once recipe structuring is wired. Do not commit `.env`.
