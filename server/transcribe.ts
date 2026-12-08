@@ -28,10 +28,13 @@ export async function fillFromAudio(source: YoutubeSource): Promise<YoutubeSourc
   if (tooLongToTranscribe(source.durationSec)) {
     throw new Error("This video is too long to transcribe, and it has no captions.");
   }
-  const text = await transcribeUrl(source.url);
-  if (wordCount(text) < 8) {
-    throw new Error("Couldn't hear a recipe in that video.");
+  let text = "";
+  try {
+    text = await transcribeUrl(source.url);
+  } catch {
+    return source;
   }
+  if (wordCount(text) < 8) return source;
   return {
     ...source,
     captionLanguage: "transcript",

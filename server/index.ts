@@ -1,4 +1,6 @@
+import { existsSync } from "node:fs";
 import { serve } from "@hono/node-server";
+import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import type { Recipe } from "../shared/recipe.ts";
 import { parseVideoUrl } from "../shared/url.ts";
@@ -75,6 +77,9 @@ app.post("/api/recipe", async (c) => {
     const fetched = await fetchSource(parsed);
     let source = await fillFromAudio(fetched);
     if (isThin(source)) source = await addFrameText(source);
+    if (isThin(source)) {
+      throw new Error("Couldn't hear or see a recipe in that video.");
+    }
     const structured = await structureFromYoutube(source);
     store.saveRecipe(key, structured.recipe, structured.cost.usd, clientIp(c));
     return c.json({ ...structured, cached: false });
@@ -150,6 +155,12 @@ function readSource(value: unknown): YoutubeSource | null {
     captions: Array.isArray(row.captions) ? row.captions : [],
     captionText: row.captionText ?? (Array.isArray(row.captions) ? row.captions.map((line) => line.text).join(" ") : ""),
     };
+}
+
+if (existsSync("dist/index.html")) {
+  app.use("/assets/*", serveStatic({ root: "./dist" }));
+  app.use("/favicon.svg", serveStatic({ root: "./dist" }));
+  app.get("*", serveStatic({ path: "./dist/index.html" }));
 }
 
 const port = Number(process.env.PORT) || 8787;

@@ -8,7 +8,7 @@
     "dev:web": "vite",
     "dev:server": "tsx watch server/index.ts",
     "build": "vite build",
-    "start": "tsx server/index.ts",
+    "start": "node --experimental-strip-types server/index.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.server.json",
     "test": "tsx shared/url.test.ts && tsx shared/validate.test.ts && tsx server/store.test.ts && tsx server/transcribe.test.ts"
   },
