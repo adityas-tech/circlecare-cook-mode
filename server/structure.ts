@@ -1,0 +1,197 @@
+import type { Recipe } from "../shared/recipe.ts";
+import { validateDraft } from "../shared/validate.ts";
+import type { YoutubeSource } from "./youtube.ts";
+
+export type CostLine = {
+  model: string;
+  promptTokens: number;
+  completionTokens: number;
+  usd: number;
+};
+
+const PRICES: Record<string, { prompt: number; completion: number }> = {
+  "google/gemini-2.5-flash-lite": { prompt: 0.0000001, completion: 0.0000004 },
+  "google/gemini-3.1-flash-lite": { prompt: 0.00000025, completion: 0.0000015 },
+  "google/gemini-3.5-flash-lite": { prompt: 0.0000003, completion: 0.0000025 },
+};
+
+const SYSTEM = `You turn a cooking video into a recipe a home cook can follow without rewatching.
+Return one JSON object and nothing else.
+
+Rules:
+- Use only ingredients and steps that were said or written. Do not add staples that were never mentioned.
+- Never invent a precise quantity. If they said "a splash" or "some", either leave quantity null and kind "unspecified", or set kind "estimated", keep their words in raw, and say so in assumptions.
+- kind "measured" only when a number was stated. "to_taste" when they said to taste, or salt/pepper/lime with no number. "unspecified" when there is no amount and you did not guess one.
+- Steps go in cook order, not edit order. A garnish shown first comes last.
+- Drop greetings, subscribe pitches, and sponsorships. Keep technique that changes the outcome.
+- timer only for a duration they stated. seconds is an integer. Do not invent a timer from the video length. label is what is being timed, two words max.
+- timestampSec is the caption start, in seconds, of that step. null if you cannot tell.
+- parallelNote only when they tell the cook to do something while waiting.
+- visualUncertainty true when the step is mostly shown and not said.
+- If this is not a recipe, set notARecipe.flag true, give a one-sentence reason, and return empty ingredients and steps.
+- If several dishes appear, cook the one they actually made. Name the others in warnings. Do not merge them.
+- confidence is high when quantities and steps are clear, medium when some amounts are estimated, low when the text is thin.
+- ids are short slugs. ingredient.stepIds and step.ingredientIds must refer to each other.
+- raw is the original phrase, not your rewrite.
+- If it is a recipe, steps must be a non-empty array. Each step needs instruction. Do not put the method anywhere else.
+- One or two sentences per step. Do not repeat the ingredient list in prose.
+- Return minified JSON on a single line. No markdown, no pretty printing, no commentary.
+
+Shape:
+{"dishName":"","summary":"","servings":{"count":2,"label":"servings"},"totalTimeMin":30,"confidence":"high","notARecipe":{"flag":false,"reason":null},"assumptions":[],"warnings":[],"ingredients":[{"id":"garlic","name":"garlic","quantity":3,"unit":"cloves","preparation":"sliced","kind":"measured","raw":"3 cloves garlic","stepIds":["soften"]}],"steps":[{"id":"soften","instruction":"Cook the garlic until it smells sweet.","ingredientIds":["garlic"],"timer":{"seconds":60,"label":"Garlic"},"timestampSec":40,"parallelNote":null,"visualUncertainty":false}]}`;
+
+export async function structureFromYoutube(source: YoutubeSource): Promise<{ recipe: Recipe; cost: CostLine }> {
+  const words = usefulWords(source);
+  if (words < 25) {
+    throw new Error("This video has no captions and almost no description.");
+  }
+
+  const model = process.env.OPENROUTER_MODEL || "google/gemini-2.5-flash-lite";
+  const key = process.env.OPENROUTER_API_KEY;
+  if (!key) throw new Error("The structuring model is not configured.");
+
+  const user = buildUserPrompt(source);
+  let lastError = "The model did not return a recipe.";
+  let cost = emptyCost(model);
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const prompt = attempt === 0 ? user : `${user}\n\nYour previous reply was invalid: ${lastError}\nReturn corrected JSON only.`;
+    const result = await complete(key, model, prompt);
+    cost = addCost(cost, result.cost);
+    const parsed = parseJson(result.text);
+    if (!parsed.ok) {
+      lastError = parsed.error;
+      console.log(`bad-json len=${result.text.length} head=${result.text.slice(0, 180)} tail=${result.text.slice(-180)}`);
+      continue;
+    }
+    const draft = validateDraft(parsed.value);
+    if (!draft.ok) {
+      lastError = draft.error;
+      continue;
+    }
+    logCost(cost, source.videoId);
+    return {
+      cost,
+      recipe: {
+        id: `yt-${source.videoId}`,
+        source: {
+          platform: "youtube",
+          url: source.url,
+          videoId: source.videoId,
+          title: source.title,
+          author: source.author,
+          durationSec: source.durationSec,
+          thumbnail: source.thumbnail,
+        },
+        readFrom: source.captions.length > 0 ? "YouTube captions and description" : "YouTube description",
+        ...draft.draft,
+      },
+    };
+  }
+
+  logCost(cost, source.videoId);
+  throw new Error(lastError);
+}
+
+function buildUserPrompt(source: YoutubeSource): string {
+  const lines = compressCaptions(source.captions);
+  return `Title: ${source.title}
+Channel: ${source.author ?? "unknown"}
+Duration seconds: ${source.durationSec ?? "unknown"}
+
+Description:
+${source.description.slice(0, 4000) || "(none)"}
+
+Captions, with start time in seconds:
+${lines || "(none)"}`;
+}
+
+function compressCaptions(lines: YoutubeSource["captions"]): string {
+  const buckets: Array<{ start: number; text: string[] }> = [];
+  for (const line of lines.slice(0, 800)) {
+    const last = buckets.at(-1);
+    if (!last || line.startSec - last.start > 25) {
+      buckets.push({ start: Math.floor(line.startSec), text: [line.text] });
+    } else {
+      last.text.push(line.text);
+    }
+  }
+  return buckets.map((bucket) => `[${bucket.start}] ${bucket.text.join(" ")}`).join("\n");
+}
+
+function usefulWords(source: YoutubeSource): number {
+  return `${source.description} ${source.captionText}`.split(/\s+/).filter(Boolean).length;
+}
+
+async function complete(key: string, model: string, user: string): Promise<{ text: string; cost: CostLine }> {
+  const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${key}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      model,
+      temperature: 0.1,
+      max_tokens: 4500,
+      response_format: { type: "json_object" },
+      messages: [
+        { role: "system", content: SYSTEM },
+        { role: "user", content: user },
+      ],
+    }),
+  });
+  const body = (await response.json()) as {
+    error?: { message?: string };
+    choices?: Array<{ message?: { content?: string } }>;
+    usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number };
+  };
+  if (!response.ok) {
+    throw new Error(body.error?.message || "The model call failed.");
+  }
+  const usage = body.usage ?? {};
+  const price = PRICES[model];
+  const usd =
+    typeof usage.cost === "number"
+      ? usage.cost
+      : price
+        ? (usage.prompt_tokens ?? 0) * price.prompt + (usage.completion_tokens ?? 0) * price.completion
+        : 0;
+  return {
+    text: body.choices?.[0]?.message?.content ?? "",
+    cost: {
+      model,
+      promptTokens: usage.prompt_tokens ?? 0,
+      completionTokens: usage.completion_tokens ?? 0,
+      usd,
+    },
+  };
+}
+
+function parseJson(text: string): { ok: true; value: unknown } | { ok: false; error: string } {
+  const cleaned = text.trim().replace(/^```(?:json)?/i, "").replace(/```$/, "").trim();
+  try {
+    return { ok: true, value: JSON.parse(cleaned) };
+  } catch {
+    return { ok: false, error: "Response was not JSON." };
+  }
+}
+
+function emptyCost(model: string): CostLine {
+  return { model, promptTokens: 0, completionTokens: 0, usd: 0 };
+}
+
+function addCost(left: CostLine, right: CostLine): CostLine {
+  return {
+    model: right.model,
+    promptTokens: left.promptTokens + right.promptTokens,
+    completionTokens: left.completionTokens + right.completionTokens,
+    usd: left.usd + right.usd,
+  };
+}
+
+function logCost(cost: CostLine, videoId: string) {
+  console.log(
+    `cost model=${cost.model} prompt=${cost.promptTokens} completion=${cost.completionTokens} usd=${cost.usd.toFixed(6)} video=${videoId}`,
+  );
+}

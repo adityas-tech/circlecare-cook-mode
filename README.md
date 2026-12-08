@@ -18,4 +18,6 @@ Try a sample dish from the home screen to walk Prep and Cook without a video lin
 
 `OPENROUTER_API_KEY` is required once recipe structuring is wired. Do not commit `.env`.
 
-`POST /api/source` with `{ "url": "..." }` returns a YouTube title, description, and captions. It does not call a model. Instagram is recognized and refused until that path exists.
+`POST /api/source` with `{ "url": "..." }` returns a YouTube title, description, and captions. It does not call a model.
+
+`POST /api/recipe` turns that text into a recipe. A captioned video costs well under a cent on the pinned model. Instagram is recognized and refused until that path exists.
