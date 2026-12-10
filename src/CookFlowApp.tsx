@@ -65,7 +65,7 @@ const RECIPES = [
     sourceType: 'youtube',
     sourceLabel: 'YouTube • 12m video',
     demoTag: '8h soak warning',
-    sourceUrl: 'https://www.youtube.com/watch?v=chole-masala-demo',
+    sourceUrl: 'https://www.youtube.com/watch?v=VKizSq2_ZNs',
     servingsBase: 4,
     realPrepMins: 25,
     realCookMins: 40,
@@ -230,7 +230,7 @@ const RECIPES = [
     sourceType: 'instagram',
     sourceLabel: 'IG Reel • 45s',
     demoTag: 'Fast wok cook',
-    sourceUrl: 'https://www.instagram.com/reel/chili-garlic-noodles-demo/',
+    sourceUrl: 'https://www.instagram.com/reel/DcBcvrNpotz/',
     servingsBase: 2,
     realPrepMins: 10,
     realCookMins: 8,
@@ -320,7 +320,7 @@ const RECIPES = [
     sourceType: 'instagram',
     sourceLabel: 'IG Reel • 55s',
     demoTag: 'Induction/Gas friendly',
-    sourceUrl: 'https://www.instagram.com/reel/crispy-garlic-butter-paneer/',
+    sourceUrl: 'https://www.youtube.com/shorts/-TaqL0sukqQ',
     servingsBase: 2,
     realPrepMins: 12,
     realCookMins: 15,
@@ -516,13 +516,14 @@ function toCookFlowRecipe(recipe) {
       timestamp: step.timestampSec != null ? formatTime(step.timestampSec) : '—',
       instruction: step.instruction,
       heat: {
-        gas: step.heat?.gas || 'As shown',
-        induction: step.heat?.induction || 'As shown',
-        oven: step.heat?.gas || 'Stovetop',
-        airfryer: step.heat?.gas || 'Stovetop',
+        gas: step.heat?.gas || null,
+        induction: step.heat?.induction || null,
+        oven: step.heat?.oven || null,
+        airfryer: step.heat?.airfryer || null,
       },
       timerSeconds: step.timer?.seconds || null,
-      donenessCue: step.doneness || 'Watch the pan if the video did not say how to tell.',
+      clipAt: step.timestampSec ?? null,
+      donenessCue: step.doneness || 'Watch the color and the texture.',
       visualTheme: 'oil-separate',
       parallelTask: step.parallelNote,
       helpTips: (recipe.assumptions || []).slice(0, 2).map((note) => ({
@@ -554,6 +555,35 @@ function detectPlatform(url) {
   if (lower.includes('youtube.com') || lower.includes('youtu.be')) return 'youtube';
   if (lower.includes('instagram.com/reel') || lower.includes('instagram.com')) return 'instagram';
   return null;
+}
+
+function narrateStep(step, scale, equipment) {
+  const action = instructionToPlainText(step.instruction, scale).replace(/\s+/g, ' ').trim();
+  const sentence = /[.!?]$/.test(action) ? action : `${action}.`;
+  const openers = ['Okay.', 'Right, next.', 'Stay with this.', 'Here is the part that matters.'];
+  const opener = openers[(step.stepNumber - 1) % openers.length];
+  const parts = [opener, sentence];
+  const heat = heatText(step, equipment);
+  if (heat) parts.push(`Keep the heat at ${heat}.`);
+  if (step.donenessCue && !/watch the color/i.test(step.donenessCue)) {
+    const cue = step.donenessCue.replace(/\.$/, '');
+    parts.push(`You are done when ${cue.charAt(0).toLowerCase()}${cue.slice(1)}.`);
+  }
+  if (step.parallelTask && step.timerSeconds > 180) {
+    const side = instructionToPlainText(step.parallelTask, scale).replace(/\s+/g, ' ').trim();
+    parts.push(`While that cooks, ${side.charAt(0).toLowerCase()}${side.slice(1)}`);
+  }
+  return parts.join(' ');
+}
+
+function timestampToSeconds(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) return Math.max(0, Math.floor(value));
+  if (!value || value === '—') return 0;
+  const parts = String(value).split(':').map((part) => Number(part));
+  if (parts.some((part) => Number.isNaN(part))) return 0;
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  return parts[0] || 0;
 }
 
 function instructionToPlainText(template, scale) {
@@ -701,16 +731,23 @@ export default function App() {
   const [timers, setTimers] = useState({});
   const [wakeLockActive, setWakeLockActive] = useState(false);
   const [showClipPreview, setShowClipPreview] = useState(false);
+  const [clipStatus, setClipStatus] = useState('idle');
   const [helpOpen, setHelpOpen] = useState(false);
 
   // Voice & Audio State
-  const [readAloudEnabled, setReadAloudEnabled] = useState(false);
+  const [readAloudEnabled, setReadAloudEnabled] = useState(true);
   const [micEnabled, setMicEnabled] = useState(false);
   const [voiceFeedback, setVoiceFeedback] = useState('');
   const [speechSupported, setSpeechSupported] = useState(true);
 
   const recognitionRef = useRef(null);
   const wakeLockRef = useRef(null);
+
+  useEffect(() => {
+    if (recipeMentionsHeat(activeRecipe, equipment)) return;
+    const next = ['gas', 'induction', 'oven', 'airfryer'].find((id) => recipeMentionsHeat(activeRecipe, id));
+    if (next) setEquipment(next);
+  }, [activeRecipe, equipment]);
 
   const detectedPlatform = detectPlatform(urlInput);
   const step = activeRecipe.steps[currentStepIdx] || activeRecipe.steps[0];
@@ -1051,10 +1088,10 @@ export default function App() {
       setVoiceFeedback('This browser cannot read aloud.');
       return;
     }
-    const plain = instructionToPlainText(stepObj.instruction, scale);
+    const plain = narrateStep(stepObj, scale, equipment);
     const say = () => {
       synth.cancel();
-      const utter = new SpeechSynthesisUtterance(`Step ${stepObj.stepNumber}. ${plain}`);
+      const utter = new SpeechSynthesisUtterance(plain);
       utter.rate = 0.95;
       const voice = synth.getVoices().find((item) => item.lang?.toLowerCase().startsWith('en'));
       if (voice) utter.voice = voice;
@@ -1070,23 +1107,23 @@ export default function App() {
       };
       synth.getVoices();
     }
-  }, [scale]);
-
-  useEffect(() => {
-    if (screen === 'cook' && readAloudEnabled) {
-      speakStep(step);
-    }
-  }, [currentStepIdx, screen, readAloudEnabled, speakStep, step]);
+  }, [scale, equipment]);
 
   const goNextStep = useCallback(() => {
+    const next = Math.min(activeRecipe.steps.length - 1, currentStepIdx + 1);
     setShowClipPreview(false);
-    setCurrentStepIdx((prev) => Math.min(activeRecipe.steps.length - 1, prev + 1));
-  }, [activeRecipe.steps.length]);
+    setClipStatus('idle');
+    setCurrentStepIdx(next);
+    if (readAloudEnabled) speakStep(activeRecipe.steps[next]);
+  }, [activeRecipe.steps, currentStepIdx, readAloudEnabled, speakStep]);
 
   const goPrevStep = useCallback(() => {
+    const next = Math.max(0, currentStepIdx - 1);
     setShowClipPreview(false);
-    setCurrentStepIdx((prev) => Math.max(0, prev - 1));
-  }, []);
+    setClipStatus('idle');
+    setCurrentStepIdx(next);
+    if (readAloudEnabled) speakStep(activeRecipe.steps[next]);
+  }, [activeRecipe.steps, currentStepIdx, readAloudEnabled, speakStep]);
 
   const handleVoiceCommand = useCallback(
     (rawTranscript) => {
@@ -1207,8 +1244,9 @@ export default function App() {
   };
 
   const cycleEquipment = () => {
-    const order = ['gas', 'induction', 'oven', 'airfryer'];
-    const idx = order.indexOf(equipment);
+    const order = ['gas', 'induction', 'oven', 'airfryer'].filter((id) => recipeMentionsHeat(activeRecipe, id));
+    if (!order.length) return;
+    const idx = Math.max(0, order.indexOf(equipment));
     setEquipment(order[(idx + 1) % order.length]);
   };
 
@@ -1272,7 +1310,10 @@ export default function App() {
               Prep Check
             </button>
             <button
-              onClick={() => setScreen('cook')}
+              onClick={() => {
+                setScreen('cook');
+                if (readAloudEnabled) speakStep(activeRecipe.steps[currentStepIdx] || activeRecipe.steps[0]);
+              }}
               className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
                 screen === 'cook'
                   ? 'bg-amber-500 text-slate-950 shadow'
@@ -1605,15 +1646,18 @@ export default function App() {
                       return (
                         <button
                           key={eq.id}
-                          onClick={() => setEquipment(eq.id)}
-                          title={mentioned ? `Show ${eq.label} heat` : `This video does not mention ${eq.label}`}
+                          onClick={() => {
+                            if (mentioned) setEquipment(eq.id);
+                          }}
+                          disabled={!mentioned}
+                          title={mentioned ? eq.label : `${eq.label} is not in this video`}
                           className={`flex flex-col items-center justify-center gap-1 py-2 rounded-xl text-[11px] font-bold border transition-all ${
                             !mentioned
-                              ? 'bg-slate-100 text-slate-400 border-slate-200 opacity-50'
+                              ? 'bg-slate-100 text-slate-300 border-slate-200 cursor-not-allowed'
                               : active
                               ? 'bg-slate-900 text-amber-400 border-slate-900 shadow-sm'
                               : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                          } ${active && !mentioned ? 'ring-2 ring-slate-400 opacity-70' : ''}`}
+                          }`}
                         >
                           <Icon className="w-3.5 h-3.5" />
                           {eq.label}
@@ -1621,11 +1665,6 @@ export default function App() {
                       );
                     })}
                   </div>
-                  {!recipeMentionsHeat(activeRecipe, equipment) ? (
-                    <p className="mt-2 text-[11px] font-semibold text-slate-400">
-                      This video never mentions {equipmentLabel.toLowerCase()}. Cook Mode will grey that heat out.
-                    </p>
-                  ) : null}
                 </div>
               </div>
 
@@ -1812,7 +1851,10 @@ export default function App() {
             {/* Sticky Bottom CTA */}
             <div className="absolute bottom-0 inset-x-0 p-4 bg-gradient-to-t from-[#faf8f5] via-[#faf8f5] to-transparent">
               <button
-                onClick={() => setScreen('cook')}
+                onClick={() => {
+                  setScreen('cook');
+                  if (readAloudEnabled) speakStep(activeRecipe.steps[0]);
+                }}
                 className="w-full py-4 px-5 rounded-2xl bg-slate-950 hover:bg-slate-900 active:scale-[0.99] text-amber-400 font-extrabold text-base shadow-xl flex items-center justify-center gap-2 transition-all"
               >
                 Start Hands-Free Cook Mode
@@ -1937,19 +1979,10 @@ export default function App() {
               </div>
 
               {/* Heat & Vessel Badge */}
-              {(() => {
-                const knownHeat = heatText(step, equipment);
-                return (
-              <>
-              <div className={knownHeat ? '' : 'opacity-40 grayscale'}>
               <div className="flex flex-wrap items-center gap-2">
-                <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold border ${
-                  knownHeat
-                    ? 'bg-orange-500/15 border-orange-500/30 text-orange-300'
-                    : 'bg-slate-800 border-slate-700 text-slate-500'
-                }`}>
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-orange-500/15 border border-orange-500/30 text-orange-300 text-xs font-extrabold">
                   <EquipmentIcon className="w-4 h-4" />
-                  {knownHeat || `No ${equipmentLabel.toLowerCase()} heat in this video`}
+                  {heatText(step, equipment) || step.heat?.[equipment] || 'Heat as shown'}
                 </span>
                 <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800/90 border border-slate-700 text-slate-300 text-xs font-bold">
                   <Utensils className="w-3.5 h-3.5 text-slate-400" />
@@ -1964,7 +1997,22 @@ export default function App() {
 
               {/* TARGET LOOK / DONENESS CUE STRIP */}
               <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3 flex items-center gap-3">
-                <VisualDonenessPreview theme={step.visualTheme} isPlaying={showClipPreview} />
+                {showClipPreview && activeRecipe.sourceUrl?.startsWith('http') ? (
+                  <video
+                    key={`${activeRecipe.sourceUrl}-${step.timestamp}`}
+                    src={`/api/clip?url=${encodeURIComponent(activeRecipe.sourceUrl)}&t=${timestampToSeconds(step.clipAt ?? step.timestamp)}`}
+                    autoPlay
+                    muted
+                    loop
+                    playsInline
+                    onLoadStart={() => setClipStatus('loading')}
+                    onCanPlay={() => setClipStatus('ready')}
+                    onError={() => setClipStatus('error')}
+                    className="relative w-full max-w-[220px] h-28 rounded-xl object-cover bg-black"
+                  />
+                ) : (
+                  <VisualDonenessPreview theme={step.visualTheme} isPlaying={false} />
+                )}
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center justify-between gap-2 mb-0.5">
                     <span className="text-[11px] font-extrabold uppercase tracking-wider text-amber-400 flex items-center gap-1">
@@ -1978,7 +2026,7 @@ export default function App() {
                         onClick={() => setShowClipPreview((p) => !p)}
                         className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30"
                       >
-                        {showClipPreview ? 'Stop' : '4s Clip'}
+                        {showClipPreview ? (clipStatus === 'loading' ? 'Loading' : 'Stop') : '4s Clip'}
                       </button>
                     </div>
                   </div>
@@ -1986,16 +2034,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* PARALLEL TASK STRIP (Steps with timer > 3 mins) */}
-              </div>
-              {!heatText(step, equipment) ? (
-                <p className="text-sm font-semibold text-slate-300">
-                  Greyed out because this step never mentions {equipmentLabel.toLowerCase()}.
-                </p>
-              ) : null}
-              </>
-                );
-              })()}
               {step.parallelTask && step.timerSeconds > 180 && (
                 <div className="bg-indigo-950/50 border border-indigo-500/30 rounded-2xl p-3">
                   <div className="text-[11px] font-extrabold uppercase tracking-wider text-indigo-300 flex items-center gap-1 mb-1">

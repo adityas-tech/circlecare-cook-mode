@@ -1,9 +1,11 @@
 import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import type { Recipe } from "../shared/recipe.ts";
 import { parseVideoUrl } from "../shared/url.ts";
+import { ensureClip } from "./clip.ts";
 import { addFrameText } from "./frames.ts";
 import { fetchInstagramSource } from "./instagram.ts";
 import { loadEnv } from "./env.ts";
@@ -18,6 +20,25 @@ const store = openStore();
 const app = new Hono();
 
 app.get("/api/health", (c) => c.json({ ok: true, service: "cook-mode" }));
+
+app.get("/api/clip", async (c) => {
+  const raw = c.req.query("url") || "";
+  const start = Number(c.req.query("t") || 0);
+  const parsed = parseVideoUrl(raw);
+  if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+  try {
+    const file = await ensureClip(parsed.url, Number.isFinite(start) ? start : 0);
+    const bytes = await readFile(file);
+    return new Response(bytes, {
+      headers: {
+        "content-type": "video/mp4",
+        "cache-control": "public, max-age=86400",
+      },
+    });
+  } catch {
+    return c.json({ error: "Couldn't cut that moment from the video." }, 502);
+  }
+});
 
 app.post("/api/frames", async (c) => {
   const body = await c.req.json().catch(() => null);
