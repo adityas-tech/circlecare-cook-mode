@@ -6,7 +6,7 @@ Cooking from a video fails before the stove is even on. You don't know the ingre
 
 Captions and the post caption come first. They are free and, on the videos that have them, better than a transcript. Audio is only for a short video with almost no text. Six frames are a last look, once, and never on a subtitled YouTube video. A 7-minute pasta video cost $0.00085. A 10-second Short that had to be heard cost about $0.00034.
 
-The model does not get to invent a precise quantity. `1/2 tsp` stays `1/2`. `A handful` stays unspecified. `4-6` is estimated, and the original phrase is shown. A recipe with no steps is rejected and retried, not displayed. A video that is not a recipe is refused. The same URL is free for 14 days, so a retry on the call does not spend again. New work stops at a $2 daily cap.
+The model does not get to invent a precise quantity. `1/2 tsp` stays `1/2`. `A handful` stays unspecified. `4-6` is estimated, and the original phrase is shown. A soak is listed only if the video said so. A later spec asked to send the whole video to a multimodal model. That would spend dollars and time out on the live host. The kitchen problems in that spec — an overnight soak, whose burner you have, how to tell it is done, a blocked reel — are fields on the same cheap text call. A pasted chickpea caption came back with the overnight soak, medium flame as 1000W, and "oil separates," for $0.0003. A recipe with no steps is rejected and retried, not displayed. A video that is not a recipe is refused. The same URL is free for 14 days, so a retry on the call does not spend again. New work stops at a $2 daily cap.
 
 No accounts. Progress lives in the browser. The screen stays awake in cook mode if the browser allows it.
 

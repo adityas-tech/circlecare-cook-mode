@@ -72,7 +72,19 @@ Verdict: failed, correctly.
 
 "Couldn't hear or see a recipe in that video." It did not invent an egg fry from the title. An earlier run spent $0.00083 on a transcript and stopped before frames. That bug is fixed. A silent video now gets the glance.
 
-## 6. Reel that does not exist
+## 6. Pasted caption, with a soak
+
+No video. Caption: soak chickpeas overnight, pressure-cook 4 whistles, tadka until the oil separates, simmer 10 minutes.
+
+Path: pasted caption. This is the fallback when Instagram blocks the reel.
+
+Cost: $0.0003.
+
+Verdict: usable.
+
+Overnight soak is in "Before today," not buried in step 3. Medium flame is also 1000W for induction. "Oil separates" is the doneness line. The 10-minute simmer is a real timer.
+
+## 7. Reel that does not exist
 
 https://www.instagram.com/reel/thisisnotreal1/
 
