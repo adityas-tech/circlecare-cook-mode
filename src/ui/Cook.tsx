@@ -2,8 +2,10 @@ import { useEffect, useMemo, useState } from "react";
 import {
   formatClock,
   formatIngredientAmount,
+  heatLine,
   servingsFactor,
   sourceAt,
+  type Equipment,
   type Recipe,
 } from "../../shared/recipe";
 
@@ -21,6 +23,7 @@ export function Cook({
   stepIndex,
   checked,
   servings,
+  equipment,
   onStep,
   onToggle,
   onExit,
@@ -30,6 +33,7 @@ export function Cook({
   stepIndex: number;
   checked: string[];
   servings: number | null;
+  equipment: Equipment;
   onStep: (index: number) => void;
   onToggle: (id: string) => void;
   onExit: () => void;
@@ -169,9 +173,14 @@ export function Cook({
 
   const showHref = sourceAt(recipe, step.timestampSec);
   const instagramLimit = recipe.source.platform === "instagram";
+  const heat = heatLine(step, equipment);
+  const soonest = liveTimers.reduce((min, timer) => Math.min(min, remaining(timer)), Number.POSITIVE_INFINITY);
+  const alert = soonest <= 30_000 ? "alert-red" : soonest <= 60_000 ? "alert-amber" : "";
 
   return (
-    <div className="cook-shell">
+    <div className={`cook-shell ${alert}`}>
+      <button type="button" className="tap-zone left" aria-label="Previous step" onClick={() => advance(-1)} />
+      <button type="button" className="tap-zone right" aria-label="Next step" onClick={() => advance(1)} />
       {liveTimers.length > 0 ? (
         <div className="timer-strip">
           {liveTimers.map((timer) => (
@@ -223,6 +232,8 @@ export function Cook({
           Step {stepIndex + 1} of {recipe.steps.length}
         </p>
         <h1>{step.instruction}</h1>
+        {heat ? <p className="heat">{step.vessel ? `${step.vessel} · ` : ""}{heat}</p> : null}
+        {step.doneness ? <p className="doneness">Look for: {step.doneness}</p> : null}
         {step.parallelNote ? <p className="parallel">{step.parallelNote}</p> : null}
         {step.visualUncertainty ? (
           <p className="uncertain">Mostly shown, not said. Worth a look if you can.</p>

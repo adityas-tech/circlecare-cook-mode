@@ -15,6 +15,11 @@ export const sampleRecipe: Recipe = {
   summary: "A fast skillet shrimp in coconut milk, finished with lime.",
   servings: { count: 2, label: "servings" },
   totalTimeMin: 20,
+  prepMin: 10,
+  cookMin: 12,
+  utensils: ["skillet"],
+  longPrep: [],
+  shortPrep: [{ id: "thaw", task: "If the shrimp are frozen, thaw them before you start. The video assumes they are ready." }],
   readFrom: "YouTube captions and description",
   confidence: "medium",
   assumptions: [
@@ -123,6 +128,9 @@ export const sampleRecipe: Recipe = {
       timestampSec: 38,
       parallelNote: null,
       visualUncertainty: false,
+      heat: { gas: null, induction: null },
+      doneness: null,
+      vessel: null,
     },
     {
       id: "soften",
@@ -132,6 +140,9 @@ export const sampleRecipe: Recipe = {
       timestampSec: 71,
       parallelNote: null,
       visualUncertainty: false,
+      heat: { gas: "Medium flame", induction: "1000W" },
+      doneness: "Garlic smells sweet, not brown.",
+      vessel: "skillet",
     },
     {
       id: "sauce",
@@ -141,6 +152,9 @@ export const sampleRecipe: Recipe = {
       timestampSec: 104,
       parallelNote: null,
       visualUncertainty: false,
+      heat: { gas: "Medium flame", induction: "1000W" },
+      doneness: "A steady simmer, not a hard boil.",
+      vessel: "skillet",
     },
     {
       id: "simmer",
@@ -150,6 +164,9 @@ export const sampleRecipe: Recipe = {
       timestampSec: 132,
       parallelNote: "While that simmers, chop the cilantro.",
       visualUncertainty: false,
+      heat: { gas: "Medium-low flame", induction: "800W" },
+      doneness: "Shrimp just opaque and curled.",
+      vessel: "skillet",
     },
     {
       id: "finish",
@@ -159,6 +176,9 @@ export const sampleRecipe: Recipe = {
       timestampSec: 188,
       parallelNote: null,
       visualUncertainty: true,
+      heat: { gas: null, induction: null },
+      doneness: null,
+      vessel: null,
     },
   ],
 };

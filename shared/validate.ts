@@ -32,6 +32,11 @@ export function validateDraft(input: unknown): { ok: true; draft: DraftRecipe } 
       totalTimeMin: positiveNumber(raw.totalTimeMin),
       ingredients,
       steps,
+      prepMin: positiveNumber(raw.prepMin),
+      cookMin: positiveNumber(raw.cookMin) ?? positiveNumber(raw.totalTimeMin),
+      utensils: stringList(raw.utensils),
+      longPrep: readTasks(raw.longPrep),
+      shortPrep: readTasks(raw.shortPrep),
       assumptions: stringList(raw.assumptions),
       warnings: stringList(raw.warnings),
       notARecipe,
@@ -102,8 +107,11 @@ function readSteps(value: unknown, ingredientIds: Set<string>): Step[] {
       ingredientIds: stringList(row.ingredientIds).filter((ingredientId) => ingredientIds.has(ingredientId)),
       timer: seconds ? { seconds: Math.round(seconds), label: stringOf((row.timer as Record<string, unknown>).label) || "Timer" } : null,
       timestampSec: numberOrNull(row.timestampSec),
-      parallelNote: stringOf(row.parallelNote) || null,
+      parallelNote: parallelNoteFor(row, seconds),
       visualUncertainty: row.visualUncertainty === true,
+      heat: readHeat(row.heat),
+      doneness: stringOf(row.doneness) || null,
+      vessel: stringOf(row.vessel) || null,
     });
   }
   return steps;
@@ -118,7 +126,39 @@ function blankStep(id: string, instruction: string): Step {
     timestampSec: null,
     parallelNote: null,
     visualUncertainty: false,
+    heat: { gas: null, induction: null },
+    doneness: null,
+    vessel: null,
   };
+}
+
+function readTasks(value: unknown): Array<{ id: string; task: string }> {
+  if (!Array.isArray(value)) return [];
+  const tasks = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    const task = stringOf(row.task);
+    if (!task) continue;
+    tasks.push({ id: slug(stringOf(row.id) || task), task });
+  }
+  return tasks;
+}
+
+function readHeat(value: unknown): { gas: string | null; induction: string | null } {
+  if (!value || typeof value !== "object") return { gas: null, induction: null };
+  const row = value as Record<string, unknown>;
+  return {
+    gas: stringOf(row.gas) || null,
+    induction: stringOf(row.induction) || null,
+  };
+}
+
+function parallelNoteFor(row: Record<string, unknown>, seconds: number | null): string | null {
+  const note = stringOf(row.parallelNote);
+  if (note) return note;
+  if (seconds != null && seconds >= 180) return null;
+  return null;
 }
 
 function readServings(value: unknown): { count: number; label: string } | null {

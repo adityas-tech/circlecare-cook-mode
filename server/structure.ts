@@ -26,8 +26,15 @@ Rules:
 - Drop greetings, subscribe pitches, and sponsorships. Keep technique that changes the outcome.
 - timer only for a duration they stated. seconds is an integer. Do not invent a timer from the video length. label is what is being timed, two words max.
 - timestampSec is the caption start, in seconds, of that step. null if you cannot tell.
-- parallelNote only when they tell the cook to do something while waiting.
+- parallelNote only when they tell the cook to do something while waiting, or the step has a stated timer of at least 3 minutes and they named a next prep. Do not invent busywork.
 - visualUncertainty true when the step is mostly shown and not said.
+- longPrep is only for something that must happen hours ahead and was actually said: soaking, overnight marinating, fermenting, making a starter. Empty array if they never said it. Do not invent a soak.
+- shortPrep is only for a stated wait before the stove: thawing, preheating, par-boiling, a short marinade. Empty if not said.
+- utensils is only equipment they named.
+- heat.gas and heat.induction only on steps that use heat. Translate a named flame to watts for induction (low about 500W, medium about 1000W, high about 1800W). Both null if the step is just chopping or resting.
+- doneness is a sensory cue they stated, such as "oil separates" or "shrimp just opaque". null if they did not say how to tell it is done.
+- vessel is the pan or cooker they named, else null.
+- prepMin includes washing and chopping only if they implied it. null if you would be guessing. cookMin is active cooking, null if unstated.
 - If this is not a recipe, set notARecipe.flag true, give a one-sentence reason, and return empty ingredients and steps.
 - If several dishes appear, cook the one they actually made. Name the others in warnings. Do not merge them.
 - confidence is high when quantities and steps are clear, medium when some amounts are estimated, low when the text is thin.
@@ -38,7 +45,7 @@ Rules:
 - Return minified JSON on a single line. No markdown, no pretty printing, no commentary.
 
 Shape:
-{"dishName":"","summary":"","servings":{"count":2,"label":"servings"},"totalTimeMin":30,"confidence":"high","notARecipe":{"flag":false,"reason":null},"assumptions":[],"warnings":[],"ingredients":[{"id":"garlic","name":"garlic","quantity":3,"unit":"cloves","preparation":"sliced","kind":"measured","raw":"3 cloves garlic","stepIds":["soften"]}],"steps":[{"id":"soften","instruction":"Cook the garlic until it smells sweet.","ingredientIds":["garlic"],"timer":{"seconds":60,"label":"Garlic"},"timestampSec":40,"parallelNote":null,"visualUncertainty":false}]}`;
+{"dishName":"","summary":"","servings":{"count":2,"label":"servings"},"totalTimeMin":30,"prepMin":15,"cookMin":20,"utensils":["skillet"],"longPrep":[],"shortPrep":[{"id":"thaw","task":"Thaw the shrimp if frozen."}],"confidence":"high","notARecipe":{"flag":false,"reason":null},"assumptions":[],"warnings":[],"ingredients":[{"id":"garlic","name":"garlic","quantity":3,"unit":"cloves","preparation":"sliced","kind":"measured","raw":"3 cloves garlic","stepIds":["soften"]}],"steps":[{"id":"soften","instruction":"Cook the garlic until it smells sweet.","ingredientIds":["garlic"],"timer":{"seconds":60,"label":"Garlic"},"timestampSec":40,"parallelNote":null,"visualUncertainty":false,"heat":{"gas":"Medium flame","induction":"1000W"},"doneness":"Garlic smells sweet, not brown.","vessel":"skillet"}]}`;
 
 export async function structureFromYoutube(source: YoutubeSource): Promise<{ recipe: Recipe; cost: CostLine }> {
   const words = usefulWords(source);
@@ -75,7 +82,7 @@ export async function structureFromYoutube(source: YoutubeSource): Promise<{ rec
       recipe: {
         id: `${source.platform === "instagram" ? "ig" : "yt"}-${source.videoId}`,
         source: {
-          platform: "youtube",
+          platform: source.platform,
           url: source.url,
           videoId: source.videoId,
           title: source.title,

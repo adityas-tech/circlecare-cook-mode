@@ -7,14 +7,19 @@ export function Home({
   onOpen,
   recent,
   error,
+  captionFor,
+  onCaption,
 }: {
   onSubmit: (url: string) => void;
   onSample: () => void;
   onOpen: (recipe: Recipe) => void;
   recent: Recipe[];
   error: string | null;
+  captionFor: string | null;
+  onCaption: (caption: string) => void;
 }) {
   const [url, setUrl] = useState("");
+  const [caption, setCaption] = useState("");
 
   return (
     <main className="home">
@@ -46,6 +51,25 @@ export function Home({
         <button type="submit">Make it cookable</button>
         {error ? <p className="form-note">{error}</p> : null}
       </form>
+      {captionFor ? (
+        <form
+          className="url-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            onCaption(caption);
+          }}
+        >
+          <label htmlFor="caption">Caption</label>
+          <textarea
+            id="caption"
+            value={caption}
+            onChange={(event) => setCaption(event.target.value)}
+            placeholder="Paste the reel caption, including the ingredients"
+            rows={6}
+          />
+          <button type="submit">Cook from the caption</button>
+        </form>
+      ) : null}
       <button type="button" className="text-button" onClick={onSample}>
         Try a sample dish
       </button>

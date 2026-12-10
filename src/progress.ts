@@ -1,4 +1,4 @@
-import type { CookProgress, Recipe } from "../shared/recipe";
+import { normalizeRecipe, type CookProgress, type Recipe } from "../shared/recipe";
 
 const keyFor = (id: string) => `cook-mode:${id}`;
 const recipeKey = (id: string) => `cook-mode:recipe:${id}`;
@@ -30,7 +30,7 @@ function listRecentIds(): string[] {
 function loadStored(id: string): Recipe | null {
   try {
     const raw = localStorage.getItem(recipeKey(id));
-    return raw ? (JSON.parse(raw) as Recipe) : null;
+    return raw ? normalizeRecipe(JSON.parse(raw) as Recipe) : null;
   } catch {
     return null;
   }
@@ -46,7 +46,7 @@ export function loadActiveRecipe(): Recipe | null {
     if (!id) return null;
     const raw = localStorage.getItem(recipeKey(id));
     if (!raw) return null;
-    return JSON.parse(raw) as Recipe;
+    return normalizeRecipe(JSON.parse(raw) as Recipe);
   } catch {
     return null;
   }
@@ -61,7 +61,11 @@ export function loadProgress(id: string): CookProgress | null {
     if (parsed.screen !== "prep" && parsed.screen !== "cook" && parsed.screen !== "done") {
       return null;
     }
-    return parsed;
+    return {
+      ...parsed,
+      equipment: parsed.equipment === "induction" ? "induction" : "gas",
+      donePrep: Array.isArray(parsed.donePrep) ? parsed.donePrep : [],
+    };
   } catch {
     return null;
   }

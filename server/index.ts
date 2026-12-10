@@ -90,6 +90,41 @@ app.post("/api/recipe", async (c) => {
   }
 });
 
+app.post("/api/caption", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const raw = body && typeof body === "object" && "url" in body ? String(body.url ?? "") : "";
+  const caption = body && typeof body === "object" && "caption" in body ? String(body.caption ?? "").trim() : "";
+  const parsed = parseVideoUrl(raw);
+  if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+  if (caption.split(/\s+/).filter(Boolean).length < 20) {
+    return c.json({ error: "Paste the caption. A few words is not a recipe." }, 400);
+  }
+  const key = cacheKey(parsed.platform, parsed.videoId);
+  const blocked = spendGuard(store, clientIp(c));
+  if (blocked) return c.json({ error: blocked }, 429);
+  try {
+    const structured = await structureFromYoutube({
+      platform: parsed.platform,
+      videoId: parsed.videoId,
+      url: parsed.url,
+      title: caption.slice(0, 80),
+      author: null,
+      durationSec: null,
+      thumbnail: null,
+      description: caption,
+      captionLanguage: "caption",
+      captions: [],
+      captionText: caption,
+    });
+    structured.recipe.readFrom = "Pasted caption";
+    store.saveRecipe(key, structured.recipe, structured.cost.usd, clientIp(c));
+    return c.json({ ...structured, cached: false });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Couldn't write a recipe from that caption.";
+    return c.json({ error: message }, 502);
+  }
+});
+
 app.post("/api/source", async (c) => {
   const body = await c.req.json().catch(() => null);
   const raw = body && typeof body === "object" && "url" in body ? String(body.url ?? "") : "";
@@ -107,7 +142,16 @@ app.post("/api/source", async (c) => {
     return c.json({ cached: false, source });
   } catch (error) {
     if (error instanceof SourceError) {
-      return c.json({ error: error.message }, error.status as 400);
+      const needsCaption = parsed.platform === "instagram";
+      return c.json(
+        {
+          error: needsCaption
+            ? "Instagram blocked this reel. Paste the caption and I'll cook from that."
+            : error.message,
+          needsCaption,
+        },
+        error.status as 400,
+      );
     }
     return c.json(
       { error: "Couldn't read that link. It may be private, region-locked, or removed." },

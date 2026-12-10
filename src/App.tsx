@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { defaultProgress, type CookProgress, type Recipe } from "../shared/recipe";
+import { defaultProgress, normalizeRecipe, type CookProgress, type Recipe } from "../shared/recipe";
 import { parseVideoUrl } from "../shared/url";
 import { sampleRecipe } from "./fixture";
 import { clearActive, listRecent, loadActiveRecipe, loadProgress, rememberRecipe, saveProgress } from "./progress";
@@ -20,6 +20,7 @@ export function App() {
   });
   const [stage, setStage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [captionFor, setCaptionFor] = useState<string | null>(null);
   const [recent, setRecent] = useState<Recipe[]>(() => listRecent());
   const [cancel, setCancel] = useState<AbortController | null>(null);
 
@@ -29,6 +30,7 @@ export function App() {
   }, [recipe, progress]);
 
   function openRecipe(next: Recipe) {
+    next = normalizeRecipe(next);
     rememberRecipe(next);
     setRecent(listRecent());
     setRecipe(next);
@@ -87,6 +89,7 @@ export function App() {
     } catch (err) {
       if (controller.signal.aborted) return;
       setStage(null);
+      if (err instanceof ApiError && err.needsCaption) setCaptionFor(parsed.url);
       setError(err instanceof Error ? err.message : "Couldn't read that link.");
     } finally {
       setCancel(null);
@@ -107,6 +110,31 @@ export function App() {
     });
   }
 
+  async function submitCaption(caption: string) {
+    if (!captionFor) return;
+    const controller = new AbortController();
+    setCancel(controller);
+    setError(null);
+    setStage("Writing the recipe");
+    try {
+      const structured = await postJson<{ recipe: Recipe }>(
+        "/api/caption",
+        { url: captionFor, caption },
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      setCaptionFor(null);
+      setStage(null);
+      openRecipe(structured.recipe);
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      setStage(null);
+      setError(err instanceof Error ? err.message : "Couldn't write a recipe from that caption.");
+    } finally {
+      setCancel(null);
+    }
+  }
+
   if (stage) return <Working stage={stage} onCancel={stop} />;
 
   if (!recipe || !progress) {
@@ -117,6 +145,8 @@ export function App() {
         onOpen={openRecipe}
         recent={recent}
         error={error}
+        captionFor={captionFor}
+        onCaption={(caption) => void submitCaption(caption)}
       />
     );
   }
@@ -132,7 +162,17 @@ export function App() {
         checked={progress.checked}
         servings={progress.servings}
         onToggle={toggle}
+        equipment={progress.equipment}
+        donePrep={progress.donePrep}
         onServings={(count) => patch({ servings: count })}
+        onEquipment={(equipment) => patch({ equipment })}
+        onPrepToggle={(id) =>
+          patch({
+            donePrep: progress.donePrep.includes(id)
+              ? progress.donePrep.filter((item) => item !== id)
+              : [...progress.donePrep, id],
+          })
+        }
         onStart={() => patch({ screen: "cook", stepIndex: progress.stepIndex })}
         onHome={goHome}
       />
@@ -155,6 +195,7 @@ export function App() {
       stepIndex={Math.min(progress.stepIndex, Math.max(recipe.steps.length - 1, 0))}
       checked={progress.checked}
       servings={progress.servings}
+      equipment={progress.equipment}
       onToggle={toggle}
       onStep={(index) => patch({ stepIndex: index })}
       onExit={() => patch({ screen: "prep" })}
@@ -175,9 +216,20 @@ async function postJson<T>(path: string, body: unknown, signal: AbortSignal): Pr
     body: JSON.stringify(body),
     signal,
   });
-  const data = (await response.json().catch(() => null)) as { error?: string } | null;
+  const data = (await response.json().catch(() => null)) as { error?: string; needsCaption?: boolean } | null;
   if (!response.ok) {
-    throw new Error(data?.error || "Couldn't read that link. It may be private, region-locked, or removed.");
+    throw new ApiError(
+      data?.error || "Couldn't read that link. It may be private, region-locked, or removed.",
+      data?.needsCaption === true,
+    );
   }
   return data as T;
+}
+
+class ApiError extends Error {
+  needsCaption: boolean;
+  constructor(message: string, needsCaption = false) {
+    super(message);
+    this.needsCaption = needsCaption;
+  }
 }

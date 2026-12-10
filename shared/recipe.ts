@@ -20,6 +20,18 @@ export type StepTimer = {
   label: string;
 };
 
+export type Equipment = "gas" | "induction";
+
+export type PrepTask = {
+  id: string;
+  task: string;
+};
+
+export type StepHeat = {
+  gas: string | null;
+  induction: string | null;
+};
+
 export type Step = {
   id: string;
   instruction: string;
@@ -28,6 +40,9 @@ export type Step = {
   timestampSec: number | null;
   parallelNote: string | null;
   visualUncertainty: boolean;
+  heat: StepHeat;
+  doneness: string | null;
+  vessel: string | null;
 };
 
 export type Recipe = {
@@ -45,6 +60,11 @@ export type Recipe = {
   summary: string;
   servings: { count: number; label: string } | null;
   totalTimeMin: number | null;
+  prepMin: number | null;
+  cookMin: number | null;
+  utensils: string[];
+  longPrep: PrepTask[];
+  shortPrep: PrepTask[];
   ingredients: Ingredient[];
   steps: Step[];
   assumptions: string[];
@@ -59,15 +79,41 @@ export type CookProgress = {
   stepIndex: number;
   checked: string[];
   servings: number | null;
+  equipment: Equipment;
+  donePrep: string[];
 };
 
 export function defaultProgress(recipe: Recipe): CookProgress {
   return {
-    screen: recipe.notARecipe.flag ? "prep" : "prep",
+    screen: "prep",
     stepIndex: 0,
     checked: [],
     servings: recipe.servings?.count ?? null,
+    equipment: "gas",
+    donePrep: [],
   };
+}
+
+export function normalizeRecipe(recipe: Recipe): Recipe {
+  return {
+    ...recipe,
+    prepMin: recipe.prepMin ?? null,
+    cookMin: recipe.cookMin ?? null,
+    utensils: recipe.utensils ?? [],
+    longPrep: recipe.longPrep ?? [],
+    shortPrep: recipe.shortPrep ?? [],
+    steps: (recipe.steps ?? []).map((step) => ({
+      ...step,
+      heat: step.heat ?? { gas: null, induction: null },
+      doneness: step.doneness ?? null,
+      vessel: step.vessel ?? null,
+    })),
+  };
+}
+
+export function heatLine(step: Step, equipment: Equipment): string | null {
+  const line = equipment === "induction" ? step.heat?.induction : step.heat?.gas;
+  return line || null;
 }
 
 const FRACTIONS: Array<[number, string]> = [

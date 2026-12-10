@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import {
   formatIngredientAmount,
   servingsFactor,
+  type Equipment,
   type Ingredient,
   type IngredientKind,
   type Recipe,
@@ -18,16 +19,24 @@ export function Prep({
   recipe,
   checked,
   servings,
+  equipment,
+  donePrep,
   onToggle,
   onServings,
+  onEquipment,
+  onPrepToggle,
   onStart,
   onHome,
 }: {
   recipe: Recipe;
   checked: string[];
   servings: number | null;
+  equipment: Equipment;
+  donePrep: string[];
   onToggle: (id: string) => void;
   onServings: (count: number) => void;
+  onEquipment: (equipment: Equipment) => void;
+  onPrepToggle: (id: string) => void;
   onStart: () => void;
   onHome: () => void;
 }) {
@@ -53,6 +62,57 @@ export function Prep({
             ? "This one is thin. Check the video before you trust a quantity."
             : "Some amounts were guessed. They’re marked."}
         </p>
+      ) : null}
+
+      <div className="equipment" role="group" aria-label="Your heat">
+        <span>Your heat</span>
+        <div>
+          <button type="button" className={equipment === "gas" ? "on" : ""} onClick={() => onEquipment("gas")}>
+            Gas
+          </button>
+          <button type="button" className={equipment === "induction" ? "on" : ""} onClick={() => onEquipment("induction")}>
+            Induction
+          </button>
+        </div>
+      </div>
+
+      {recipe.utensils.length > 0 ? <p className="meta">Needs {recipe.utensils.join(", ")}</p> : null}
+
+      {recipe.longPrep.length > 0 ? (
+        <section className="callout ahead">
+          <h2>Before today</h2>
+          <ul>
+            {recipe.longPrep.map((task) => (
+              <li key={task.id}>
+                <label className={donePrep.includes(task.id) ? "ing checked" : "ing"}>
+                  <input type="checkbox" checked={donePrep.includes(task.id)} onChange={() => onPrepToggle(task.id)} />
+                  <span>
+                    <strong>{task.task}</strong>
+                    <small>This has to happen hours ahead. The video will not wait for it.</small>
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      {recipe.shortPrep.length > 0 ? (
+        <section className="callout">
+          <h2>Before the stove</h2>
+          <ul>
+            {recipe.shortPrep.map((task) => (
+              <li key={task.id}>
+                <label className={donePrep.includes(task.id) ? "ing checked" : "ing"}>
+                  <input type="checkbox" checked={donePrep.includes(task.id)} onChange={() => onPrepToggle(task.id)} />
+                  <span>
+                    <strong>{task.task}</strong>
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+        </section>
       ) : null}
 
       {recipe.servings && servings != null ? (
