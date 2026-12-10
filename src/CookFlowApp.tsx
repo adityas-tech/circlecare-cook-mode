@@ -537,6 +537,18 @@ function toCookFlowRecipe(recipe) {
   };
 }
 
+const HEAT_PLACEHOLDER = /as shown|stovetop|not mentioned|^off$|n\/a/i;
+
+function heatText(step, equipment) {
+  const raw = step?.heat?.[equipment];
+  if (!raw || HEAT_PLACEHOLDER.test(String(raw))) return null;
+  return raw;
+}
+
+function recipeMentionsHeat(recipe, equipment) {
+  return (recipe?.steps || []).some((step) => heatText(step, equipment));
+}
+
 function detectPlatform(url) {
   const lower = (url || '').toLowerCase();
   if (lower.includes('youtube.com') || lower.includes('youtu.be')) return 'youtube';
@@ -1033,19 +1045,32 @@ export default function App() {
   // ==========================================================================
   // SPEECH SYNTHESIS & VOICE COMMANDS
   // ==========================================================================
-  const speakStep = useCallback(
-    (stepObj) => {
-      try {
-        if (!('speechSynthesis' in window)) return;
-        window.speechSynthesis.cancel();
-        const plain = instructionToPlainText(stepObj.instruction, scale);
-        const utter = new SpeechSynthesisUtterance(`Step ${stepObj.stepNumber}. ${plain}`);
-        utter.rate = 0.98;
-        window.speechSynthesis.speak(utter);
-      } catch {}
-    },
-    [scale]
-  );
+  const speakStep = useCallback((stepObj) => {
+    const synth = window.speechSynthesis;
+    if (!synth) {
+      setVoiceFeedback('This browser cannot read aloud.');
+      return;
+    }
+    const plain = instructionToPlainText(stepObj.instruction, scale);
+    const say = () => {
+      synth.cancel();
+      const utter = new SpeechSynthesisUtterance(`Step ${stepObj.stepNumber}. ${plain}`);
+      utter.rate = 0.95;
+      const voice = synth.getVoices().find((item) => item.lang?.toLowerCase().startsWith('en'));
+      if (voice) utter.voice = voice;
+      utter.onerror = () => setVoiceFeedback('Read-aloud was blocked. Tap the speaker again.');
+      synth.speak(utter);
+    };
+    if (synth.getVoices().length) say();
+    else {
+      const previous = synth.onvoiceschanged;
+      synth.onvoiceschanged = () => {
+        synth.onvoiceschanged = previous;
+        say();
+      };
+      synth.getVoices();
+    }
+  }, [scale]);
 
   useEffect(() => {
     if (screen === 'cook' && readAloudEnabled) {
@@ -1090,47 +1115,92 @@ export default function App() {
     [goNextStep, goPrevStep, speakStep, step, startOrResumeTimer, pauseTimer, dismissAllAlerts]
   );
 
+  const commandRef = useRef(handleVoiceCommand);
+  commandRef.current = handleVoiceCommand;
+
+  const turnMicOn = async () => {
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      setSpeechSupported(false);
+      setMicEnabled(false);
+      setVoiceFeedback('Listening needs Chrome or Edge. The Next and Timer buttons still work.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach((track) => track.stop());
+    } catch {
+      setMicEnabled(false);
+      setVoiceFeedback('Allow the microphone for this site, then tap Voice again.');
+      return;
+    }
+    setSpeechSupported(true);
+    setMicEnabled(true);
+    setVoiceFeedback('Listening… say Next, Back, Repeat, Timer, Pause, or Stop.');
+  };
+
   useEffect(() => {
     if (!micEnabled || screen !== 'cook') {
       if (recognitionRef.current) {
         try {
+          recognitionRef.current.onend = null;
           recognitionRef.current.stop();
         } catch {}
+        recognitionRef.current = null;
       }
       return;
     }
 
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRec) {
-      setSpeechSupported(false);
-      setMicEnabled(false);
-      return;
-    }
+    if (!SpeechRec) return;
+
+    let stopped = false;
+    const recognition = new SpeechRec();
+    recognition.continuous = true;
+    recognition.interimResults = false;
+    recognition.lang = 'en-US';
+    recognition.onresult = (event) => {
+      const last = event.results[event.results.length - 1];
+      if (!last?.isFinal) return;
+      commandRef.current(last[0].transcript);
+    };
+    recognition.onerror = (event) => {
+      const code = event?.error;
+      if (code === 'no-speech' || code === 'aborted') return;
+      if (code === 'not-allowed' || code === 'service-not-allowed') {
+        setVoiceFeedback('Microphone blocked. Allow it in the browser, then tap Voice again.');
+        setMicEnabled(false);
+        return;
+      }
+      setVoiceFeedback(`Mic hiccup (${code || 'unknown'}). Still listening.`);
+    };
+    recognition.onend = () => {
+      if (stopped) return;
+      window.setTimeout(() => {
+        if (stopped) return;
+        try {
+          recognition.start();
+        } catch {}
+      }, 250);
+    };
 
     try {
-      const recognition = new SpeechRec();
-      recognition.continuous = true;
-      recognition.interimResults = false;
-      recognition.lang = 'en-US';
-      recognition.onresult = (event) => {
-        const lastIdx = event.results.length - 1;
-        handleVoiceCommand(event.results[lastIdx][0].transcript);
-      };
-      recognition.onerror = () => setMicEnabled(false);
       recognition.start();
       recognitionRef.current = recognition;
     } catch {
+      setVoiceFeedback('Could not start listening. Tap Voice again.');
       setMicEnabled(false);
     }
 
     return () => {
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.stop();
-        } catch {}
-      }
+      stopped = true;
+      recognition.onend = null;
+      try {
+        recognition.stop();
+      } catch {}
+      if (recognitionRef.current === recognition) recognitionRef.current = null;
     };
-  }, [micEnabled, screen, handleVoiceCommand]);
+  }, [micEnabled, screen]);
 
   const toggleCheck = (id) => {
     setCheckedItems((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -1234,8 +1304,16 @@ export default function App() {
             </button>
             <button
               onClick={cycleEquipment}
-              className="p-1.5 rounded-lg bg-slate-900 border border-slate-800 text-amber-400 hover:bg-slate-800"
-              title={`Heat source: ${equipmentLabel} (tap to switch)`}
+              className={`p-1.5 rounded-lg border hover:bg-slate-800 ${
+                recipeMentionsHeat(activeRecipe, equipment)
+                  ? 'bg-slate-900 border-slate-800 text-amber-400'
+                  : 'bg-slate-800 border-slate-700 text-slate-500 opacity-60'
+              }`}
+              title={
+                recipeMentionsHeat(activeRecipe, equipment)
+                  ? `Heat source: ${equipmentLabel}`
+                  : `${equipmentLabel} is not in this video`
+              }
             >
               <EquipmentIcon className="w-3.5 h-3.5" />
             </button>
@@ -1523,15 +1601,19 @@ export default function App() {
                     ].map((eq) => {
                       const Icon = eq.icon;
                       const active = equipment === eq.id;
+                      const mentioned = recipeMentionsHeat(activeRecipe, eq.id);
                       return (
                         <button
                           key={eq.id}
                           onClick={() => setEquipment(eq.id)}
+                          title={mentioned ? `Show ${eq.label} heat` : `This video does not mention ${eq.label}`}
                           className={`flex flex-col items-center justify-center gap-1 py-2 rounded-xl text-[11px] font-bold border transition-all ${
-                            active
+                            !mentioned
+                              ? 'bg-slate-100 text-slate-400 border-slate-200 opacity-50'
+                              : active
                               ? 'bg-slate-900 text-amber-400 border-slate-900 shadow-sm'
                               : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                          }`}
+                          } ${active && !mentioned ? 'ring-2 ring-slate-400 opacity-70' : ''}`}
                         >
                           <Icon className="w-3.5 h-3.5" />
                           {eq.label}
@@ -1539,6 +1621,11 @@ export default function App() {
                       );
                     })}
                   </div>
+                  {!recipeMentionsHeat(activeRecipe, equipment) ? (
+                    <p className="mt-2 text-[11px] font-semibold text-slate-400">
+                      This video never mentions {equipmentLabel.toLowerCase()}. Cook Mode will grey that heat out.
+                    </p>
+                  ) : null}
                 </div>
               </div>
 
@@ -1850,10 +1937,19 @@ export default function App() {
               </div>
 
               {/* Heat & Vessel Badge */}
+              {(() => {
+                const knownHeat = heatText(step, equipment);
+                return (
+              <>
+              <div className={knownHeat ? '' : 'opacity-40 grayscale'}>
               <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-orange-500/15 border border-orange-500/30 text-orange-300 text-xs font-extrabold">
+                <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold border ${
+                  knownHeat
+                    ? 'bg-orange-500/15 border-orange-500/30 text-orange-300'
+                    : 'bg-slate-800 border-slate-700 text-slate-500'
+                }`}>
                   <EquipmentIcon className="w-4 h-4" />
-                  {step.heat[equipment]}
+                  {knownHeat || `No ${equipmentLabel.toLowerCase()} heat in this video`}
                 </span>
                 <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800/90 border border-slate-700 text-slate-300 text-xs font-bold">
                   <Utensils className="w-3.5 h-3.5 text-slate-400" />
@@ -1891,6 +1987,15 @@ export default function App() {
               </div>
 
               {/* PARALLEL TASK STRIP (Steps with timer > 3 mins) */}
+              </div>
+              {!heatText(step, equipment) ? (
+                <p className="text-sm font-semibold text-slate-300">
+                  Greyed out because this step never mentions {equipmentLabel.toLowerCase()}.
+                </p>
+              ) : null}
+              </>
+                );
+              })()}
               {step.parallelTask && step.timerSeconds > 180 && (
                 <div className="bg-indigo-950/50 border border-indigo-500/30 rounded-2xl p-3">
                   <div className="text-[11px] font-extrabold uppercase tracking-wider text-indigo-300 flex items-center gap-1 mb-1">
@@ -1989,7 +2094,14 @@ export default function App() {
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
                   <button
-                    onClick={() => setMicEnabled((m) => !m)}
+                    onClick={() => {
+                      if (micEnabled) {
+                        setMicEnabled(false);
+                        setVoiceFeedback('');
+                        return;
+                      }
+                      void turnMicOn();
+                    }}
                     className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition-all ${
                       micEnabled
                         ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300 animate-pulse'
