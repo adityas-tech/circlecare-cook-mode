@@ -93,3 +93,24 @@ Cost: $0. No model call.
 Verdict: failed, correctly.
 
 "Instagram blocked this reel. It may be private."
+
+## Coverage against the brief
+
+Present: YouTube with captions and a written list, a Short, a reel with a real caption, a non-recipe, a titled recipe with nothing to read or hear, a pasted caption, a reel that does not exist.
+
+Not run, and still required by the test bar:
+
+- YouTube that is spoken only, with a sponsor intro.
+- A reel whose recipe is mostly on-screen text.
+
+## 8. Butter Chicken, long captioned YouTube
+
+https://www.youtube.com/watch?v=8V6Krk8DDuc
+
+About 14 minutes. Used while fixing a paste failure, not as a clean first-pass test.
+
+Path: YouTube captions. The first replies were cut off mid-JSON and the job failed. After the token limit and JSON repair, structuring succeeded. Reported cost on the successful structuring call: $0.0035. Matching clips to frames added further small calls on `google/gemini-3.1-flash-lite`. Those are not rolled into one number here.
+
+Verdict: usable with gaps.
+
+The recipe came back. The onion step's clip, after visual matching, showed onions in the pot rather than a tomato being peeled. Not every step has a confirmed shot.

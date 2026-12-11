@@ -16,7 +16,7 @@ The app is at http://localhost:5173. The API is at http://localhost:8787.
 
 Try a sample dish from the home screen to walk Prep and Cook without a video link. Refresh keeps your step.
 
-The spec is [PRD.md](PRD.md). What was tested is [TESTSET.md](TESTSET.md). The one-page reasoning is [WRITEUP.md](WRITEUP.md).
+The spec is [PRD.md](PRD.md). What was tested is [TESTSET.md](TESTSET.md). The one-page reasoning is [WRITEUP.md](WRITEUP.md). The build log is [BUILDLOG.md](BUILDLOG.md). The session log is [SESSION.md](SESSION.md). What the brief still does not have is [GAPS.md](GAPS.md). The mail to send is [MAIL.md](MAIL.md).
 
 `OPENROUTER_API_KEY` is required once recipe structuring is wired. Do not commit `.env`.
 
