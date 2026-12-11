@@ -447,6 +447,13 @@ function formatTime(totalSeconds) {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
+function hostedWithoutServer() {
+  return typeof location !== 'undefined' && location.hostname.endsWith('github.io');
+}
+
+const STATIC_HOST_MESSAGE =
+  'This public page can open the sample dishes below. It cannot read a new link. GitHub only hosts the screen, and it refuses that request with 405. Run pnpm dev on your computer to paste a real video.';
+
 async function postJson(path, body) {
   const response = await fetch(path, {
     method: 'POST',
@@ -455,7 +462,11 @@ async function postJson(path, body) {
   });
   const data = await response.json().catch(() => null);
   if (!response.ok) {
-    const error = new Error(data?.error || 'Could not read that link.');
+    const error = new Error(
+      response.status === 405
+        ? STATIC_HOST_MESSAGE
+        : data?.error || 'Could not read that link.',
+    );
     error.needsCaption = data?.needsCaption === true;
     throw error;
   }
@@ -991,6 +1002,11 @@ export default function App() {
 
     if (!trimmedUrl) {
       setInputError('Paste the video link too, then the caption if the reel is blocked.');
+      return;
+    }
+
+    if (hostedWithoutServer()) {
+      setInputError(STATIC_HOST_MESSAGE);
       return;
     }
 
@@ -1938,6 +1954,12 @@ export default function App() {
                     )}
 
                     {/* Prominent CTA Button */}
+                    {hostedWithoutServer() && (
+                      <p className="text-xs text-slate-400 font-medium px-1">
+                        Sample dishes work here. A pasted link does not. This page has no recipe server, so GitHub answers that call with 405.
+                      </p>
+                    )}
+
                     <button
                       type="submit"
                       className="w-full py-4 px-5 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 active:scale-[0.99] text-slate-950 font-black text-base shadow-lg shadow-amber-500/20 flex items-center justify-center gap-2 transition-all"
