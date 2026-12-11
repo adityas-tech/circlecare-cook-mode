@@ -6,6 +6,7 @@ import { Hono } from "hono";
 import type { Recipe } from "../shared/recipe.ts";
 import { parseVideoUrl } from "../shared/url.ts";
 import { alignMoments, type MomentStep } from "./align.ts";
+import { answerCook, NOT_SURE } from "./ask.ts";
 import { ensureClip } from "./clip.ts";
 import { addFrameText } from "./frames.ts";
 import { fetchInstagramSource } from "./instagram.ts";
@@ -21,6 +22,29 @@ const store = openStore();
 const app = new Hono();
 
 app.get("/api/health", (c) => c.json({ ok: true, service: "cook-mode" }));
+
+app.post("/api/ask", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const row = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+  const question = typeof row.question === "string" ? row.question.trim() : "";
+  if (!question) return c.json({ answer: NOT_SURE });
+  const blocked = spendGuard(store, clientIp(c));
+  if (blocked) return c.json({ answer: "I'm not sure right now. Check the original recipe." });
+  try {
+    const answer = await answerCook({
+      question,
+      dish: typeof row.dish === "string" ? row.dish : "",
+      step: typeof row.step === "string" ? row.step : "",
+      heat: typeof row.heat === "string" ? row.heat : "",
+      doneness: typeof row.doneness === "string" ? row.doneness : "",
+      ingredients: stringList(row.ingredients),
+      steps: stringList(row.steps),
+    });
+    return c.json({ answer });
+  } catch {
+    return c.json({ answer: NOT_SURE });
+  }
+});
 
 app.post("/api/moments", async (c) => {
   const body = await c.req.json().catch(() => null);
@@ -206,6 +230,11 @@ app.post("/api/source", async (c) => {
     );
   }
 });
+
+function stringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === "string" && item.trim().length > 0).slice(0, 40);
+}
 
 function primeMoments(url: string, steps: Recipe["steps"]) {
   const compact: MomentStep[] = steps.slice(0, 14).map((step) => ({

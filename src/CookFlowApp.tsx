@@ -2,9 +2,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Flame,
-  Zap,
-  Wind,
-  Thermometer,
   Clock,
   ChefHat,
   CheckCircle2,
@@ -542,14 +539,38 @@ function toCookFlowRecipe(recipe) {
 
 const HEAT_PLACEHOLDER = /as shown|stovetop|not mentioned|^off$|n\/a/i;
 
-function heatText(step, equipment) {
+function namedHeat(step, equipment) {
   const raw = step?.heat?.[equipment];
   if (!raw || HEAT_PLACEHOLDER.test(String(raw))) return null;
-  return raw;
+  return String(raw);
 }
 
-function recipeMentionsHeat(recipe, equipment) {
-  return (recipe?.steps || []).some((step) => heatText(step, equipment));
+function videoHeat(step) {
+  const gas = namedHeat(step, 'gas');
+  const induction = namedHeat(step, 'induction');
+  const oven = namedHeat(step, 'oven');
+  const air = namedHeat(step, 'airfryer');
+  if (gas && induction && /w|watt/i.test(induction) && !/watt/i.test(gas)) {
+    return { label: 'Gas', text: gas };
+  }
+  if (gas) return { label: 'Gas', text: gas };
+  if (induction) return { label: 'Induction', text: induction };
+  if (oven) return { label: 'Oven', text: oven };
+  if (air) return { label: 'Air fryer', text: air };
+  return null;
+}
+
+function recipeHeatLine(recipe) {
+  const bySource = new Map();
+  for (const step of recipe?.steps || []) {
+    const heat = videoHeat(step);
+    if (!heat) continue;
+    const list = bySource.get(heat.label) || [];
+    if (!list.includes(heat.text)) list.push(heat.text);
+    bySource.set(heat.label, list);
+  }
+  if (!bySource.size) return '';
+  return [...bySource.entries()].map(([label, texts]) => `${label}: ${texts.join(', ')}`).join(' · ');
 }
 
 function detectPlatform(url) {
@@ -559,14 +580,14 @@ function detectPlatform(url) {
   return null;
 }
 
-function narrateStep(step, scale, equipment) {
+function narrateStep(step, scale) {
   const action = instructionToPlainText(step.instruction, scale).replace(/\s+/g, ' ').trim();
   const sentence = /[.!?]$/.test(action) ? action : `${action}.`;
   const openers = ['Okay.', 'Right, next.', 'Stay with this.', 'Here is the part that matters.'];
   const opener = openers[(step.stepNumber - 1) % openers.length];
   const parts = [opener, sentence];
-  const heat = heatText(step, equipment);
-  if (heat) parts.push(`Keep the heat at ${heat}.`);
+  const heat = videoHeat(step);
+  if (heat) parts.push(`The video uses ${heat.label.toLowerCase()}, ${heat.text}.`);
   if (step.donenessCue && !/watch the color/i.test(step.donenessCue)) {
     const cue = step.donenessCue.replace(/\.$/, '');
     parts.push(`You are done when ${cue.charAt(0).toLowerCase()}${cue.slice(1)}.`);
@@ -722,7 +743,6 @@ export default function App() {
   const [currentStepIdx, setCurrentStepIdx] = useState(0);
 
   // Kitchen Preferences
-  const [equipment, setEquipment] = useState('gas'); // 'gas' | 'induction' | 'oven' | 'airfryer'
   const [scale, setScale] = useState(1); // 0.5 | 1 | 2
 
   // Prep Checklists State
@@ -746,6 +766,15 @@ export default function App() {
 
   const recognitionRef = useRef(null);
   const wakeLockRef = useRef(null);
+
+  useEffect(() => {
+    const synth = window.speechSynthesis;
+    if (!synth) return;
+    synth.getVoices();
+    const load = () => synth.getVoices();
+    synth.addEventListener?.('voiceschanged', load);
+    return () => synth.removeEventListener?.('voiceschanged', load);
+  }, []);
 
   useEffect(() => {
     if (!activeRecipe?.live || !activeRecipe.sourceUrl) {
@@ -776,12 +805,6 @@ export default function App() {
       cancelled = true;
     };
   }, [activeRecipe]);
-
-  useEffect(() => {
-    if (recipeMentionsHeat(activeRecipe, equipment)) return;
-    const next = ['gas', 'induction', 'oven', 'airfryer'].find((id) => recipeMentionsHeat(activeRecipe, id));
-    if (next) setEquipment(next);
-  }, [activeRecipe, equipment]);
 
   const detectedPlatform = detectPlatform(urlInput);
   const step = activeRecipe.steps[currentStepIdx] || activeRecipe.steps[0];
@@ -1116,32 +1139,74 @@ export default function App() {
   // ==========================================================================
   // SPEECH SYNTHESIS & VOICE COMMANDS
   // ==========================================================================
-  const speakStep = useCallback((stepObj) => {
+  const speakToken = useRef(0);
+  const speakingRef = useRef(false);
+
+  const speak = useCallback((text) => {
     const synth = window.speechSynthesis;
     if (!synth) {
       setVoiceFeedback('This browser cannot read aloud.');
       return;
     }
-    const plain = narrateStep(stepObj, scale, equipment);
-    const say = () => {
-      synth.cancel();
-      const utter = new SpeechSynthesisUtterance(plain);
-      utter.rate = 0.95;
-      const voice = synth.getVoices().find((item) => item.lang?.toLowerCase().startsWith('en'));
-      if (voice) utter.voice = voice;
-      utter.onerror = () => setVoiceFeedback('Read-aloud was blocked. Tap the speaker again.');
+    const token = speakToken.current + 1;
+    speakToken.current = token;
+    const line = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!line) return;
+
+    speakingRef.current = true;
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {}
+    }
+
+    const utter = new SpeechSynthesisUtterance(line);
+    utter.rate = 0.95;
+    utter.volume = 1;
+    utter.lang = 'en-US';
+    const voices = synth.getVoices();
+    const voice =
+      voices.find((item) => item.localService && /^en/i.test(item.lang || '')) ||
+      voices.find((item) => /^en/i.test(item.lang || ''));
+    if (voice) utter.voice = voice;
+    const releaseMic = () => {
+      if (token !== speakToken.current) return;
+      speakingRef.current = false;
+      if (micEnabled && screen === 'cook') {
+        try {
+          recognitionRef.current?.start();
+        } catch {}
+      }
+    };
+    utter.onerror = (event) => {
+      if (token !== speakToken.current) return;
+      const code = event?.error;
+      if (code === 'interrupted' || code === 'canceled' || code === 'aborted') return;
+      speakingRef.current = false;
+      if (code === 'not-allowed') {
+        setVoiceFeedback('Chrome blocked the voice. Tap the speaker. If it stays quiet, click the lock by the address bar and set Sound to Allow.');
+        return;
+      }
+      setVoiceFeedback('Chrome blocked the voice. Tap the speaker button once.');
+    };
+    utter.onend = releaseMic;
+
+    const start = () => {
+      if (token !== speakToken.current) return;
+      if (synth.paused) synth.resume();
       synth.speak(utter);
     };
-    if (synth.getVoices().length) say();
-    else {
-      const previous = synth.onvoiceschanged;
-      synth.onvoiceschanged = () => {
-        synth.onvoiceschanged = previous;
-        say();
-      };
-      synth.getVoices();
+    if (synth.speaking || synth.pending) {
+      synth.cancel();
+      window.setTimeout(start, 80);
+    } else {
+      start();
     }
-  }, [scale, equipment]);
+  }, [micEnabled, screen]);
+
+  const speakStep = useCallback((stepObj) => {
+    speak(narrateStep(stepObj, scale));
+  }, [scale, speak]);
 
   const goNextStep = useCallback(() => {
     const next = Math.min(activeRecipe.steps.length - 1, currentStepIdx + 1);
@@ -1159,37 +1224,103 @@ export default function App() {
     if (readAloudEnabled) speakStep(activeRecipe.steps[next]);
   }, [activeRecipe.steps, currentStepIdx, readAloudEnabled, speakStep]);
 
-  const handleVoiceCommand = useCallback(
-    (rawTranscript) => {
-      const cmd = rawTranscript.toLowerCase().trim();
-      setVoiceFeedback(`Heard: "${cmd}"`);
-
-      if (cmd.includes('next') || cmd.includes('forward')) {
-        playKitchenChime('tap');
-        goNextStep();
-      } else if (cmd.includes('back') || cmd.includes('previous')) {
-        playKitchenChime('tap');
-        goPrevStep();
-      } else if (cmd.includes('repeat') || cmd.includes('read')) {
-        speakStep(step);
-      } else if (cmd.includes('start') || cmd.includes('timer')) {
-        startOrResumeTimer(step.stepNumber, step.timerSeconds);
-      } else if (cmd.includes('pause')) {
-        pauseTimer(step.stepNumber);
-      } else if (cmd.includes('stop') || cmd.includes('dismiss')) {
-        dismissAllAlerts();
-        pauseTimer(step.stepNumber);
+  const answerQuestion = useCallback(
+    async (question) => {
+      const heat = videoHeat(step);
+      const amount = question.match(/how (?:much|many)\s+(.+)/);
+      if (amount) {
+        const needle = amount[1].replace(/[?.]/g, '').trim();
+        const found = (activeRecipe.ingredients || []).find((item) => {
+          const name = item.name.toLowerCase();
+          return needle.includes(name) || name.includes(needle);
+        });
+        const reply = found
+          ? `The video uses ${formatQuantity(found.qty * scale)} ${found.unit} ${found.name}.`
+          : "I'm not sure. The video didn't name that amount. Check the original recipe.";
+        setVoiceFeedback(reply);
+        speak(reply);
+        return;
+      }
+      if (/\b(heat|flame|how hot|temperature|watt)\b/.test(question)) {
+        const reply = heat
+          ? `The video uses ${heat.label.toLowerCase()}, ${heat.text}.`
+          : "The video didn't name a heat for this step. Check the original recipe.";
+        setVoiceFeedback(reply);
+        speak(reply);
+        return;
+      }
+      if (/\b(done|doneness|how do i know|is it ready)\b/.test(question) && step.donenessCue) {
+        const reply = `You're done when ${step.donenessCue.charAt(0).toLowerCase()}${step.donenessCue.slice(1)}`;
+        setVoiceFeedback(reply);
+        speak(reply);
+        return;
       }
 
-      setTimeout(() => setVoiceFeedback(''), 2600);
+      setVoiceFeedback('Checking the recipe…');
+      speak('Let me check the recipe.');
+      try {
+        const data = await postJson('/api/ask', {
+          question,
+          dish: activeRecipe.title,
+          step: instructionToPlainText(step.instruction, scale),
+          heat: heat ? `${heat.label}, ${heat.text}` : '',
+          doneness: step.donenessCue || '',
+          ingredients: (activeRecipe.ingredients || []).map(
+            (item) => `${formatQuantity(item.qty)} ${item.unit} ${item.name}`
+          ),
+          steps: (activeRecipe.steps || []).map((item) => instructionToPlainText(item.instruction, 1)),
+        });
+        const reply = data?.answer || "I'm not sure. The video didn't cover that. Check the original recipe.";
+        setVoiceFeedback(reply);
+        speak(reply);
+      } catch {
+        const reply = "I'm not sure. The video didn't cover that. Check the original recipe.";
+        setVoiceFeedback(reply);
+        speak(reply);
+      }
     },
-    [goNextStep, goPrevStep, speakStep, step, startOrResumeTimer, pauseTimer, dismissAllAlerts]
+    [activeRecipe, scale, speak, step]
+  );
+
+  const handleVoiceCommand = useCallback(
+    (rawTranscript) => {
+      const cmd = rawTranscript.toLowerCase().replace(/[?.!]/g, '').trim();
+      setVoiceFeedback(`Heard: "${cmd}"`);
+
+      if (/^(next|go next|next step|forward)$/.test(cmd) || cmd === 'done with this') {
+        playKitchenChime('tap');
+        goNextStep();
+      } else if (/^(back|go back|previous|previous step)$/.test(cmd)) {
+        playKitchenChime('tap');
+        goPrevStep();
+      } else if (/\b(repeat|say that again|say it again|read that|read it|what did you say)\b/.test(cmd)) {
+        speakStep(step);
+      } else if (/\b(start timer|start the timer|timer)\b/.test(cmd)) {
+        if (step.timerSeconds) {
+          startOrResumeTimer(step.stepNumber, step.timerSeconds);
+          speak(`Timer started for ${formatTime(step.timerSeconds)}.`);
+        } else {
+          speak("This step doesn't have a timer in the video.");
+        }
+      } else if (/^pause$/.test(cmd) || cmd === 'pause timer') {
+        pauseTimer(step.stepNumber);
+        speak('Paused.');
+      } else if (/^(stop|dismiss)$/.test(cmd)) {
+        dismissAllAlerts();
+        pauseTimer(step.stepNumber);
+        speak('Stopped.');
+      } else {
+        void answerQuestion(cmd);
+      }
+    },
+    [goNextStep, goPrevStep, speakStep, step, startOrResumeTimer, pauseTimer, dismissAllAlerts, answerQuestion, speak]
   );
 
   const commandRef = useRef(handleVoiceCommand);
   commandRef.current = handleVoiceCommand;
 
   const turnMicOn = async () => {
+    speak('Listening. Ask me to repeat, or ask about this step.');
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRec) {
       setSpeechSupported(false);
@@ -1207,7 +1338,7 @@ export default function App() {
     }
     setSpeechSupported(true);
     setMicEnabled(true);
-    setVoiceFeedback('Listening… say Next, Back, Repeat, Timer, Pause, or Stop.');
+    setVoiceFeedback('Listening. You can ask me to repeat, or ask a question.');
   };
 
   useEffect(() => {
@@ -1246,9 +1377,9 @@ export default function App() {
       setVoiceFeedback(`Mic hiccup (${code || 'unknown'}). Still listening.`);
     };
     recognition.onend = () => {
-      if (stopped) return;
+      if (stopped || speakingRef.current) return;
       window.setTimeout(() => {
-        if (stopped) return;
+        if (stopped || speakingRef.current) return;
         try {
           recognition.start();
         } catch {}
@@ -1277,30 +1408,8 @@ export default function App() {
     setCheckedItems((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
-  const cycleEquipment = () => {
-    const order = ['gas', 'induction', 'oven', 'airfryer'].filter((id) => recipeMentionsHeat(activeRecipe, id));
-    if (!order.length) return;
-    const idx = Math.max(0, order.indexOf(equipment));
-    setEquipment(order[(idx + 1) % order.length]);
-  };
-
-  const EquipmentIcon =
-    equipment === 'gas'
-      ? Flame
-      : equipment === 'induction'
-      ? Zap
-      : equipment === 'oven'
-      ? Thermometer
-      : Wind;
-
-  const equipmentLabel =
-    equipment === 'gas'
-      ? 'Gas'
-      : equipment === 'induction'
-      ? 'Induction'
-      : equipment === 'oven'
-      ? 'Oven'
-      : 'Air Fryer';
+  const heatNow = videoHeat(step);
+  const heatLine = recipeHeatLine(activeRecipe);
 
   const ingredientStages = activeRecipe.ingredients.reduce((acc, ing) => {
     if (!acc[ing.stage]) acc[ing.stage] = [];
@@ -1376,21 +1485,6 @@ export default function App() {
               title="Tap to cycle servings"
             >
               {scale}x
-            </button>
-            <button
-              onClick={cycleEquipment}
-              className={`p-1.5 rounded-lg border hover:bg-slate-800 ${
-                recipeMentionsHeat(activeRecipe, equipment)
-                  ? 'bg-slate-900 border-slate-800 text-amber-400'
-                  : 'bg-slate-800 border-slate-700 text-slate-500 opacity-60'
-              }`}
-              title={
-                recipeMentionsHeat(activeRecipe, equipment)
-                  ? `Heat source: ${equipmentLabel}`
-                  : `${equipmentLabel} is not in this video`
-              }
-            >
-              <EquipmentIcon className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
@@ -1662,43 +1756,13 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Equipment Selector Pills */}
                 <div className="pt-2 border-t border-slate-100">
                   <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1.5">
-                    Your Heat Source (Live-adjusts Cook Mode)
+                    Heat in this video
                   </div>
-                  <div className="grid grid-cols-4 gap-1.5">
-                    {[
-                      { id: 'gas', label: 'Gas', icon: Flame },
-                      { id: 'induction', label: 'Induct.', icon: Zap },
-                      { id: 'oven', label: 'Oven', icon: Thermometer },
-                      { id: 'airfryer', label: 'Air Fry', icon: Wind }
-                    ].map((eq) => {
-                      const Icon = eq.icon;
-                      const active = equipment === eq.id;
-                      const mentioned = recipeMentionsHeat(activeRecipe, eq.id);
-                      return (
-                        <button
-                          key={eq.id}
-                          onClick={() => {
-                            if (mentioned) setEquipment(eq.id);
-                          }}
-                          disabled={!mentioned}
-                          title={mentioned ? eq.label : `${eq.label} is not in this video`}
-                          className={`flex flex-col items-center justify-center gap-1 py-2 rounded-xl text-[11px] font-bold border transition-all ${
-                            !mentioned
-                              ? 'bg-slate-100 text-slate-300 border-slate-200 cursor-not-allowed'
-                              : active
-                              ? 'bg-slate-900 text-amber-400 border-slate-900 shadow-sm'
-                              : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                          }`}
-                        >
-                          <Icon className="w-3.5 h-3.5" />
-                          {eq.label}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <p className="text-sm font-bold text-slate-800 leading-snug">
+                    {heatLine || "This video didn't name a heat."}
+                  </p>
                 </div>
               </div>
 
@@ -1919,7 +1983,7 @@ export default function App() {
                 </div>
 
                 <span className="text-[11px] font-semibold text-slate-400">
-                  {equipmentLabel} • {scale}x
+                  {heatNow ? heatNow.label : 'Heat as shown'} • {scale}x
                 </span>
               </div>
 
@@ -2016,8 +2080,8 @@ export default function App() {
               {/* Heat & Vessel Badge */}
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-orange-500/15 border border-orange-500/30 text-orange-300 text-xs font-extrabold">
-                  <EquipmentIcon className="w-4 h-4" />
-                  {heatText(step, equipment) || step.heat?.[equipment] || 'Heat as shown'}
+                  <Flame className="w-4 h-4" />
+                  {heatNow ? `${heatNow.label} · ${heatNow.text}` : 'Heat as shown'}
                 </span>
                 <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800/90 border border-slate-700 text-slate-300 text-xs font-bold">
                   <Utensils className="w-3.5 h-3.5 text-slate-400" />
@@ -2208,16 +2272,20 @@ export default function App() {
 
                   <button
                     onClick={() => {
-                      const nextVal = !readAloudEnabled;
-                      setReadAloudEnabled(nextVal);
-                      if (nextVal) speakStep(step);
+                      setReadAloudEnabled(true);
+                      speakStep(step);
+                    }}
+                    onDoubleClick={() => {
+                      setReadAloudEnabled(false);
+                      window.speechSynthesis?.cancel();
+                      setVoiceFeedback('Voice muted. Tap the speaker to hear the step.');
                     }}
                     className={`p-2 rounded-xl border transition-all ${
                       readAloudEnabled
                         ? 'bg-amber-500/20 border-amber-400 text-amber-300'
                         : 'bg-slate-900 border-slate-700 text-slate-400 hover:bg-slate-800'
                     }`}
-                    title="Toggle Read-Aloud TTS"
+                    title="Tap to hear this step. Chrome needs this tap. Double-tap to mute."
                   >
                     {readAloudEnabled ? (
                       <Volume2 className="w-4 h-4" />
