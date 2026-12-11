@@ -1,10 +1,10 @@
 export type Heard = {
   transcript: string;
-  action: "next" | "back" | "repeat" | "stop" | "timer" | "pause" | "answer" | "ignore";
+  action: "next" | "back" | "repeat" | "stop" | "timer" | "pause" | "prep" | "cook" | "answer" | "ignore";
   say: string;
 };
 
-const ACTIONS = new Set(["next", "back", "repeat", "stop", "timer", "pause", "answer", "ignore"]);
+const ACTIONS = new Set(["next", "back", "repeat", "stop", "timer", "pause", "prep", "cook", "answer", "ignore"]);
 
 export async function hearCook(input: {
   wavBase64: string;
@@ -48,7 +48,7 @@ export async function hearCook(input: {
               type: "text",
               text: `You are the ears of a kitchen app. The cook speaks Indian English, Hindi, or a mix.
 Listen to this short clip and return one JSON object:
-{"transcript":"what they said","action":"next|back|repeat|stop|timer|pause|answer|ignore","say":"short spoken reply or empty"}
+{"transcript":"what they said","action":"next|back|repeat|stop|timer|pause|prep|cook|answer|ignore","say":"short spoken reply or empty"}
 
 Actions:
 - next: next step, aage, agla, done, ho gaya, next karo
@@ -57,6 +57,8 @@ Actions:
 - stop: stop talking and pause timers. stop, ruko, bas, chup, band karo
 - timer: start the step timer
 - pause: pause the timer only
+- prep: they want the Prep Check screen, the ingredient list, or to see what to gather. go to prep, prep check, show ingredients, samaan dikhao
+- cook: they want to return to Cook Mode and keep cooking
 - answer: a question about this recipe. say is one or two spoken sentences using only the recipe below. If the video did not cover it, say: I'm not sure. The video didn't cover that. Check the original recipe.
 - ignore: silence, noise, coughs, or only the echo of what the app just said
 

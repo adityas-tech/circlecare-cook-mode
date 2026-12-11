@@ -598,6 +598,20 @@ function stepClock(step) {
   return statedSeconds(step?.instruction) || statedSeconds(step?.donenessCue) || guideSeconds(step?.instruction);
 }
 
+function screenFromSpeech(text) {
+  const cmd = String(text || '').toLowerCase().replace(/[?.!,]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!cmd || cmd.split(' ').length > 10) return null;
+  if (/\bhow (much|many)\b/.test(cmd)) return null;
+  if (/\b(prep check|reality check|go to prep|open prep|show ingredients|ingredient list|ingredients|samaan|cheezein)\b/.test(cmd) || cmd === 'prep') {
+    return 'prep';
+  }
+  if (/\b(cook mode|go to cook|open cook|back to cook|back to cooking|start cooking|hands free)\b/.test(cmd)) {
+    return 'cook';
+  }
+  if (/\b(new link|start over|go home)\b/.test(cmd)) return 'landing';
+  return null;
+}
+
 function isStopPhrase(text) {
   const cmd = String(text || '').toLowerCase().replace(/[?.!,]/g, ' ').replace(/\s+/g, ' ').trim();
   if (!cmd || cmd.split(' ').length > 6) return false;
@@ -1267,7 +1281,7 @@ export default function App() {
     const releaseMic = () => {
       if (token !== speakToken.current) return;
       speakingRef.current = false;
-      if (micEnabled && screen === 'cook') {
+      if (micEnabled && screen !== 'landing') {
         try {
           recognitionRef.current?.start();
         } catch {}
@@ -1406,6 +1420,22 @@ export default function App() {
     (rawTranscript) => {
       const cmd = rawTranscript.toLowerCase().replace(/[?.!]/g, '').trim();
       setVoiceFeedback(`Heard: "${cmd}"`);
+      const screenTarget = screenFromSpeech(cmd);
+      if (screenTarget === 'prep') {
+        setScreen('prep');
+        speak('Opening prep check. Your ingredients are on this screen.');
+        return;
+      }
+      if (screenTarget === 'cook') {
+        setScreen('cook');
+        speakStep(step);
+        return;
+      }
+      if (screenTarget === 'landing') {
+        setMicEnabled(false);
+        setScreen('landing');
+        return;
+      }
 
       if (/^(next|go next|next step|forward)$/.test(cmd) || cmd === 'done with this') {
         playKitchenChime('tap');
@@ -1452,6 +1482,12 @@ export default function App() {
   const heardRef = useRef(() => {});
   heardRef.current = (heard) => {
     const action = heard?.action;
+    const target = screenFromSpeech(heard?.transcript) || (action === 'prep' || action === 'cook' ? action : null);
+    if (target) {
+      if (heard?.transcript) setVoiceFeedback(`Heard: ${heard.transcript}`);
+      commandRef.current(target === 'prep' ? 'prep check' : target === 'cook' ? 'cook mode' : heard?.transcript || '');
+      return;
+    }
     if (!action || action === 'ignore') return;
     if (heard.transcript) setVoiceFeedback(`Heard: ${heard.transcript}`);
     if (action === 'next') {
@@ -1503,7 +1539,7 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (!micEnabled || screen !== 'cook') {
+    if (!micEnabled || screen === 'landing') {
       if (recognitionRef.current) {
         try {
           recognitionRef.current.onend = null;
@@ -1527,8 +1563,14 @@ export default function App() {
       const last = event.results[event.results.length - 1];
       if (!last) return;
       for (let i = 0; i < last.length; i++) {
-        if (isStopPhrase(last[i].transcript)) {
+        const line = last[i].transcript;
+        if (isStopPhrase(line)) {
           commandRef.current('stop');
+          return;
+        }
+        const target = screenFromSpeech(line);
+        if (target && last.isFinal) {
+          commandRef.current(target === 'prep' ? 'go to prep check' : target === 'cook' ? 'go to cook mode' : 'new link');
           return;
         }
       }
@@ -1572,7 +1614,7 @@ export default function App() {
   }, [micEnabled, screen]);
 
   useEffect(() => {
-    if (!micEnabled || screen !== 'cook') return;
+    if (!micEnabled || screen === 'landing') return;
     let stopped = false;
     let hearing = false;
     let audioContext;
