@@ -24,7 +24,7 @@ Rules:
 - kind "measured" only when a number was stated. "to_taste" when they said to taste, or salt/pepper/lime with no number. "unspecified" when there is no amount and you did not guess one.
 - Steps go in cook order, not edit order. A garnish shown first comes last.
 - Drop greetings, subscribe pitches, and sponsorships. Keep technique that changes the outcome.
-- timer only for a duration they stated. seconds is an integer. Do not invent a timer from the video length. label is what is being timed, two words max.
+- timer is required when they named a duration, including "a few minutes" (use 180). seconds is an integer. label is what is being timed, two words max. null only when no time was said or implied.
 - timestampSec is the caption start, in seconds, of that step. null if you cannot tell.
 - parallelNote only when they tell the cook to do something while waiting, or the step has a stated timer of at least 3 minutes and they named a next prep. Do not invent busywork.
 - visualUncertainty true when the step is mostly shown and not said.

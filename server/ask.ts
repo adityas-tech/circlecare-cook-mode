@@ -14,7 +14,7 @@ export async function answerCook(input: CookQuestion): Promise<string> {
   const key = process.env.OPENROUTER_API_KEY;
   const question = input.question.replace(/\s+/g, " ").trim().slice(0, 280);
   if (!key || question.length < 2) return NOT_SURE;
-  const model = process.env.OPENROUTER_MODEL || "google/gemini-2.5-flash-lite";
+  const model = process.env.OPENROUTER_ASK_MODEL || "google/gemini-3.1-flash-lite";
   const recipe = [
     `Dish: ${input.dish || "Unknown"}`,
     `Current step: ${input.step || "Unknown"}`,

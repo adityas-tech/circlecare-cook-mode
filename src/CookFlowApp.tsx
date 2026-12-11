@@ -573,18 +573,48 @@ function recipeHeatLine(recipe) {
   return [...bySource.entries()].map(([label, texts]) => `${label}: ${texts.join(', ')}`).join(' · ');
 }
 
+function statedSeconds(text) {
+  const source = String(text || '');
+  const hour = source.match(/(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)\b/i);
+  if (hour) return Math.round(Number(hour[1]) * 3600);
+  const min = source.match(/(\d+(?:\.\d+)?)\s*(?:minutes?|mins?)\b/i);
+  if (min) return Math.round(Number(min[1]) * 60);
+  const sec = source.match(/(\d+)\s*(?:seconds?|secs?)\b/i);
+  if (sec) return Number(sec[1]);
+  return null;
+}
+
+function guideSeconds(text) {
+  const line = String(text || '').toLowerCase();
+  if (/simmer|boil|pressure|gravy|stew|steam/.test(line)) return 600;
+  if (/caramel|brown/.test(line) && /onion/.test(line)) return 480;
+  if (/saut[eé]|fry|roast|toast|cook the/.test(line)) return 180;
+  if (/rest|cool|set aside/.test(line)) return 120;
+  return 90;
+}
+
+function stepClock(step) {
+  if (step?.timerSeconds) return step.timerSeconds;
+  return statedSeconds(step?.instruction) || statedSeconds(step?.donenessCue) || guideSeconds(step?.instruction);
+}
+
+function isStopPhrase(text) {
+  const cmd = String(text || '').toLowerCase().replace(/[?.!,]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!cmd || cmd.split(' ').length > 6) return false;
+  return /\b(stop|ruko|bas|chup|band karo|stop it|stop talking|stop timer)\b/.test(cmd);
+}
+
 function pickSpeakableVoice(voices) {
-  const blocked = /premium|enhanced|siri|eddy|flo|reed|sandy|shelley|grandma|grandpa|superstar|bells|boing|bubbles|bahh|bad news|good news|cellos|trinoids|zarvox|whisper|organ|jester|junior|wobble|rocko/i;
-  const usable = (voices || []).filter(
-    (voice) => /^en/i.test(voice.lang || '') && voice.localService && !blocked.test(voice.name || '')
-  );
+  const list = voices || [];
+  const indian = list.filter((voice) => /^en-IN|^hi/i.test(voice.lang || '') && !/premium/i.test(voice.name || ''));
   return (
-    usable.find((voice) => voice.name === 'Samantha') ||
-    usable.find((voice) => voice.name === 'Alex') ||
-    usable.find((voice) => voice.name === 'Daniel') ||
-    usable.find((voice) => voice.name === 'Karen') ||
-    usable.find((voice) => /google us english/i.test(voice.name || '')) ||
-    usable[0] ||
+    indian.find((voice) => /rishi/i.test(voice.name || '')) ||
+    indian.find((voice) => /veena|lekha|heera/i.test(voice.name || '')) ||
+    indian.find((voice) => voice.localService) ||
+    indian[0] ||
+    list.find((voice) => /rishi|veena/i.test(voice.name || '')) ||
+    list.find((voice) => voice.localService && voice.name === 'Daniel') ||
+    list.find((voice) => voice.localService && /^en/i.test(voice.lang || '') && !/premium/i.test(voice.name || '')) ||
     null
   );
 }
@@ -1164,6 +1194,7 @@ export default function App() {
   // ==========================================================================
   const speakToken = useRef(0);
   const speakingRef = useRef(false);
+  const lastSpokenRef = useRef('');
 
   const speak = useCallback((text) => {
     const synth = window.speechSynthesis;
@@ -1177,16 +1208,12 @@ export default function App() {
     if (!line) return;
 
     speakingRef.current = true;
-    if (recognitionRef.current) {
-      try {
-        recognitionRef.current.stop();
-      } catch {}
-    }
+    lastSpokenRef.current = line;
 
     const utter = new SpeechSynthesisUtterance(line);
-    utter.rate = 0.95;
+    utter.rate = 0.92;
     utter.volume = 1;
-    utter.lang = 'en-US';
+    utter.lang = 'en-IN';
     const voice = pickSpeakableVoice(synth.getVoices());
     if (voice) utter.voice = voice;
     let started = false;
@@ -1336,20 +1363,29 @@ export default function App() {
         goPrevStep();
       } else if (/\b(repeat|say that again|say it again|read that|read it|what did you say)\b/.test(cmd)) {
         speakStep(step);
-      } else if (/\b(start timer|start the timer|timer)\b/.test(cmd)) {
-        if (step.timerSeconds) {
-          startOrResumeTimer(step.stepNumber, step.timerSeconds);
-          speak(`Timer started for ${formatTime(step.timerSeconds)}.`);
-        } else {
-          speak("This step doesn't have a timer in the video.");
-        }
+      } else if (/\b(start timer|start the timer|timer)\b/.test(cmd) && !isStopPhrase(cmd)) {
+        const seconds = stepClock(step);
+        startOrResumeTimer(step.stepNumber, seconds);
+        speak(`Timer started for ${formatTime(seconds)}.`);
       } else if (/^pause$/.test(cmd) || cmd === 'pause timer') {
         pauseTimer(step.stepNumber);
         speak('Paused.');
-      } else if (/^(stop|dismiss)$/.test(cmd)) {
+      } else if (isStopPhrase(cmd)) {
+        speakToken.current += 1;
+        speakingRef.current = false;
+        lastSpokenRef.current = '';
+        try {
+          window.speechSynthesis.cancel();
+        } catch {}
         dismissAllAlerts();
-        pauseTimer(step.stepNumber);
-        speak('Stopped.');
+        setTimers((prev) => {
+          const next = { ...prev };
+          Object.keys(next).forEach((key) => {
+            next[key] = { ...next[key], isRunning: false, alertDismissed: true };
+          });
+          return next;
+        });
+        setVoiceFeedback('Stopped.');
       } else {
         void answerQuestion(cmd);
       }
@@ -1400,12 +1436,24 @@ export default function App() {
     let stopped = false;
     const recognition = new SpeechRec();
     recognition.continuous = true;
-    recognition.interimResults = false;
-    recognition.lang = 'en-US';
+    recognition.interimResults = true;
+    recognition.lang = 'en-IN';
+    recognition.maxAlternatives = 3;
     recognition.onresult = (event) => {
       const last = event.results[event.results.length - 1];
-      if (!last?.isFinal) return;
-      commandRef.current(last[0].transcript);
+      if (!last) return;
+      const heard = [];
+      for (let i = 0; i < last.length; i++) heard.push(last[i].transcript);
+      if (heard.some((line) => isStopPhrase(line))) {
+        commandRef.current(heard.find((line) => isStopPhrase(line)));
+        return;
+      }
+      if (!last.isFinal) return;
+      const spoken = (lastSpokenRef.current || '').toLowerCase();
+      const best = heard.find((line) => /\b(next|back|repeat|timer|pause)\b/i.test(line)) || heard[0];
+      const clean = String(best || '').toLowerCase();
+      if (spoken && clean.length > 12 && spoken.includes(clean.slice(0, 24))) return;
+      commandRef.current(best);
     };
     recognition.onerror = (event) => {
       const code = event?.error;
@@ -1418,9 +1466,9 @@ export default function App() {
       setVoiceFeedback(`Mic hiccup (${code || 'unknown'}). Still listening.`);
     };
     recognition.onend = () => {
-      if (stopped || speakingRef.current) return;
+      if (stopped) return;
       window.setTimeout(() => {
-        if (stopped || speakingRef.current) return;
+        if (stopped) return;
         try {
           recognition.start();
         } catch {}
@@ -2204,77 +2252,7 @@ export default function App() {
                 </div>
               )}
 
-              {/* STEP TIMER WIDGET + DEMO SKIP CONTROLS */}
-              {step.timerSeconds && (
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between gap-3">
-                    <div>
-                      <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                        Step Timer
-                      </div>
-                      <div className="text-3xl font-black tabular-nums text-white tracking-tight">
-                        {activeStepTimer
-                          ? formatTime(activeStepTimer.remaining)
-                          : formatTime(step.timerSeconds)}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      {!activeStepTimer || !activeStepTimer.isRunning ? (
-                        <button
-                          onClick={() => startOrResumeTimer(step.stepNumber, step.timerSeconds)}
-                          className="px-4 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-extrabold text-sm flex items-center gap-1.5 shadow-lg transition-all"
-                        >
-                          <Play className="w-4 h-4 fill-current" />
-                          {activeStepTimer && activeStepTimer.remaining < step.timerSeconds
-                            ? 'Resume'
-                            : `Start ${formatTime(step.timerSeconds)}`}
-                        </button>
-                      ) : (
-                        <button
-                          onClick={() => pauseTimer(step.stepNumber)}
-                          className="px-4 py-3 rounded-xl bg-slate-700 hover:bg-slate-600 active:scale-95 text-white font-extrabold text-sm flex items-center gap-1.5 transition-all"
-                        >
-                          <Pause className="w-4 h-4 fill-current" /> Pause
-                        </button>
-                      )}
-
-                      {activeStepTimer && (
-                        <button
-                          onClick={() => resetTimer(step.stepNumber)}
-                          className="p-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700"
-                          title="Reset Timer"
-                        >
-                          <RotateCcw className="w-4 h-4" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Quick Demo Test Buttons when Timer is Running */}
-                  {activeStepTimer && activeStepTimer.isRunning && (
-                    <div className="flex items-center justify-between pt-2 border-t border-slate-800 text-[11px]">
-                      <span className="text-slate-500 font-medium flex items-center gap-1">
-                        <FastForward className="w-3 h-3" /> Test Alerts:
-                      </span>
-                      <div className="flex gap-1.5">
-                        <button
-                          onClick={() => skipTimerTo(step.stepNumber, 62)}
-                          className="px-2 py-1 rounded-md bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 font-bold"
-                        >
-                          Skip to 62s (Amber)
-                        </button>
-                        <button
-                          onClick={() => skipTimerTo(step.stepNumber, 32)}
-                          className="px-2 py-1 rounded-md bg-red-500/15 hover:bg-red-500/25 text-red-300 border border-red-500/30 font-bold"
-                        >
-                          Skip to 32s (Red)
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
+              
             </div>
 
             </div>
@@ -2283,6 +2261,41 @@ export default function App() {
                 BOTTOM CONTROL ZONE
             ============================================================== */}
             <div className="shrink-0 sticky bottom-0 z-20 space-y-2.5 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-[#0d1117] border-t border-slate-800">
+              <div className="flex items-center justify-between gap-3 rounded-2xl bg-slate-900 border border-slate-800 px-3 py-2.5">
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Step timer</div>
+                  <div className="text-2xl font-black tabular-nums text-white leading-none">
+                    {activeStepTimer ? formatTime(activeStepTimer.remaining) : formatTime(stepClock(step))}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  {!activeStepTimer || !activeStepTimer.isRunning ? (
+                    <button
+                      onClick={() => startOrResumeTimer(step.stepNumber, stepClock(step))}
+                      className="px-4 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-extrabold text-sm flex items-center gap-1.5"
+                    >
+                      <Play className="w-4 h-4 fill-current" />
+                      {activeStepTimer && activeStepTimer.remaining < stepClock(step) ? 'Resume' : `Start ${formatTime(stepClock(step))}`}
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => pauseTimer(step.stepNumber)}
+                      className="px-4 py-3 rounded-xl bg-slate-700 text-white font-extrabold text-sm flex items-center gap-1.5"
+                    >
+                      <Pause className="w-4 h-4 fill-current" /> Pause
+                    </button>
+                  )}
+                  {activeStepTimer ? (
+                    <button
+                      onClick={() => resetTimer(step.stepNumber)}
+                      className="p-3 rounded-xl bg-slate-800 text-slate-300 border border-slate-700"
+                      title="Reset timer"
+                    >
+                      <RotateCcw className="w-4 h-4" />
+                    </button>
+                  ) : null}
+                </div>
+              </div>
               {voiceFeedback && (
                 <div className="text-center text-xs font-bold text-amber-300 bg-amber-500/15 border border-amber-500/30 rounded-lg py-1 px-3">
                   🎙️ {voiceFeedback}
