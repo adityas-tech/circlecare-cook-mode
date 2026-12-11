@@ -15,6 +15,7 @@ import { loadEnv } from "./env.ts";
 import { openStore, spendGuard } from "./store.ts";
 import { structureFromYoutube } from "./structure.ts";
 import { fillFromAudio, isThin } from "./transcribe.ts";
+import { readPublicYoutube } from "./youtube-page.ts";
 import { fetchYoutubeSource, SourceError, type YoutubeSource } from "./youtube.ts";
 
 loadEnv();
@@ -175,7 +176,7 @@ app.post("/api/recipe", async (c) => {
   if (blocked) return c.json({ error: blocked }, 429);
 
   try {
-    const fetched = await fetchSource(parsed);
+    const fetched = await fetchSource(parsed, clientIp(c));
     let source = await fillFromAudio(fetched);
     if (isThin(source)) source = await addFrameText(source);
     if (isThin(source)) {
@@ -186,7 +187,9 @@ app.post("/api/recipe", async (c) => {
     primeMoments(parsed.url, structured.recipe.steps);
     return c.json({ ...structured, cached: false });
   } catch (error) {
-    if (error instanceof SourceError) return c.json({ error: error.message }, error.status as 400);
+    if (error instanceof SourceError) {
+      return c.json({ error: error.message, needsCaption: error.botWall }, error.status as 400);
+    }
     const message = error instanceof Error ? error.message : "Couldn't write a recipe from that video.";
     return c.json({ error: message }, 502);
   }
@@ -240,14 +243,14 @@ app.post("/api/source", async (c) => {
   if (blocked) return c.json({ error: blocked }, 429);
 
   try {
-    const source = await fetchSource(parsed);
+    const source = await fetchSource(parsed, clientIp(c));
     return c.json({ cached: false, source });
   } catch (error) {
     if (error instanceof SourceError) {
-      const needsCaption = parsed.platform === "instagram";
+      const needsCaption = parsed.platform === "instagram" || error.botWall;
       return c.json(
         {
-          error: needsCaption
+          error: needsCaption && parsed.platform === "instagram"
             ? "Instagram blocked this reel. Paste the caption and I'll cook from that."
             : error.message,
           needsCaption,
@@ -295,9 +298,19 @@ function cacheKey(platform: string, videoId: string) {
   return `${platform}:${videoId}`;
 }
 
-async function fetchSource(parsed: { platform: "youtube" | "instagram"; videoId: string; url: string }) {
+async function fetchSource(
+  parsed: { platform: "youtube" | "instagram"; videoId: string; url: string },
+  ip: string,
+) {
   if (parsed.platform === "instagram") return fetchInstagramSource(parsed.videoId, parsed.url);
-  return fetchYoutubeSource(parsed.videoId);
+  try {
+    return await fetchYoutubeSource(parsed.videoId);
+  } catch (error) {
+    if (!(error instanceof SourceError) || !error.botWall) throw error;
+    const recovered = await readPublicYoutube(parsed.videoId);
+    store.noteSpend(parsed.videoId, recovered.usd, ip);
+    return recovered.source;
+  }
 }
 
 function clientIp(c: { req: { header: (name: string) => string | undefined } }) {

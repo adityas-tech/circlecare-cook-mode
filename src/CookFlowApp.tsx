@@ -1046,6 +1046,12 @@ export default function App() {
       applyExtracted(cooked.recipe);
     } catch (err) {
       setIsExtracting(false);
+      const blocked = /sign in to confirm|not a bot/i.test(err.message || '');
+      if (blocked) {
+        err.needsCaption = true;
+        err.message =
+          'YouTube blocked this server from reading that video. You do not need to sign in. Paste the description below.';
+      }
       if (err.needsCaption) setShowCaptionFallback(true);
       setInputError(err.message || 'Could not read that link.');
     }

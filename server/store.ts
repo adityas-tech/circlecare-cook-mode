@@ -8,6 +8,7 @@ const CACHE_MS = 14 * DAY_MS;
 export type Store = {
   getRecipe: (videoId: string) => Recipe | null;
   saveRecipe: (videoId: string, recipe: Recipe, usd: number, ip: string) => void;
+  noteSpend: (videoId: string, usd: number, ip: string) => void;
   spentToday: () => number;
   jobsToday: () => number;
   jobsThisHour: (ip: string) => number;
@@ -49,6 +50,14 @@ export function openStore(path = process.env.COOK_MODE_DB || "data/cook-mode.sql
         "INSERT INTO recipes (video_id, payload, created_at) VALUES (?, ?, ?) ON CONFLICT(video_id) DO UPDATE SET payload = excluded.payload, created_at = excluded.created_at",
       ).run(videoId, JSON.stringify(recipe), now);
       db.prepare("INSERT INTO jobs (video_id, ip, usd, created_at) VALUES (?, ?, ?, ?)").run(videoId, ip, usd, now);
+    },
+    noteSpend(videoId, usd, ip) {
+      db.prepare("INSERT INTO jobs (video_id, ip, usd, created_at) VALUES (?, ?, ?, ?)").run(
+        videoId,
+        ip,
+        usd,
+        Date.now(),
+      );
     },
     spentToday() {
       const row = db.prepare("SELECT COALESCE(SUM(usd), 0) AS usd FROM jobs WHERE created_at >= ?").get(startOfDay()) as {

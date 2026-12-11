@@ -19,11 +19,20 @@ export type YoutubeSource = {
 
 export class SourceError extends Error {
   status: number;
-  constructor(message: string, status = 502) {
+  botWall: boolean;
+  constructor(message: string, status = 502, botWall = false) {
     super(message);
     this.status = status;
+    this.botWall = botWall;
   }
 }
+
+export function isBotWall(reason: string): boolean {
+  return /sign in|not a bot|confirm you|login required/i.test(reason);
+}
+
+export const BOT_WALL_MESSAGE =
+  "YouTube blocked this server from reading that video. You do not need to sign in. Paste the description below.";
 
 type CaptionTrack = {
   baseUrl?: string;
@@ -52,10 +61,13 @@ type PlayerResponse = {
 export async function fetchYoutubeSource(videoId: string): Promise<YoutubeSource> {
   const player = await fetchPlayer(videoId);
   const status = player.playabilityStatus?.status;
+  const reason = player.playabilityStatus?.reason || "";
+  if (status === "LOGIN_REQUIRED" || isBotWall(reason)) {
+    throw new SourceError(BOT_WALL_MESSAGE, 422, true);
+  }
   if (status && status !== "OK") {
     throw new SourceError(
-      player.playabilityStatus?.reason ||
-        "Couldn't read that link. It may be private, region-locked, or removed.",
+      reason || "Couldn't read that link. It may be private, region-locked, or removed.",
       422,
     );
   }
