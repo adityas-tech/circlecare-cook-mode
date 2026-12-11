@@ -5,6 +5,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import type { Recipe } from "../shared/recipe.ts";
 import { parseVideoUrl } from "../shared/url.ts";
+import { alignMoments, type MomentStep } from "./align.ts";
 import { ensureClip } from "./clip.ts";
 import { addFrameText } from "./frames.ts";
 import { fetchInstagramSource } from "./instagram.ts";
@@ -20,6 +21,23 @@ const store = openStore();
 const app = new Hono();
 
 app.get("/api/health", (c) => c.json({ ok: true, service: "cook-mode" }));
+
+app.post("/api/moments", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const raw = body && typeof body === "object" && "url" in body ? String(body.url ?? "") : "";
+  const parsed = parseVideoUrl(raw);
+  if (!parsed.ok) return c.json({ error: parsed.error, moments: {}, aligned: false }, 400);
+  const steps = readMomentSteps(body);
+  if (!steps.length) return c.json({ moments: {}, aligned: false });
+  try {
+    const moments = await alignMoments(parsed.url, steps);
+    return c.json({ moments, aligned: true });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Couldn't match the video to the steps.";
+    console.log(`align-failed ${message}`);
+    return c.json({ moments: {}, aligned: false, error: message });
+  }
+});
 
 app.get("/api/clip", async (c) => {
   const raw = c.req.query("url") || "";
@@ -69,12 +87,16 @@ app.post("/api/structure", async (c) => {
   if (!source) return c.json({ error: "Missing video text." }, 400);
   const key = cacheKey(source.platform, source.videoId);
   const cached = store.getRecipe(key) ?? (source.platform === "youtube" ? store.getRecipe(source.videoId) : null);
-  if (cached) return c.json(cacheHit(cached));
+  if (cached) {
+    primeMoments(cached.source.url, cached.steps);
+    return c.json(cacheHit(cached));
+  }
   const blocked = spendGuard(store, clientIp(c));
   if (blocked) return c.json({ error: blocked }, 429);
   try {
     const structured = await structureFromYoutube(source);
     store.saveRecipe(key, structured.recipe, structured.cost.usd, clientIp(c));
+    primeMoments(source.url, structured.recipe.steps);
     return c.json({ ...structured, cached: false });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Couldn't write a recipe from that video.";
@@ -90,7 +112,10 @@ app.post("/api/recipe", async (c) => {
 
   const key = cacheKey(parsed.platform, parsed.videoId);
   const cached = store.getRecipe(key) ?? (parsed.platform === "youtube" ? store.getRecipe(parsed.videoId) : null);
-  if (cached) return c.json(cacheHit(cached));
+  if (cached) {
+    primeMoments(cached.source.url, cached.steps);
+    return c.json(cacheHit(cached));
+  }
   const blocked = spendGuard(store, clientIp(c));
   if (blocked) return c.json({ error: blocked }, 429);
 
@@ -103,6 +128,7 @@ app.post("/api/recipe", async (c) => {
     }
     const structured = await structureFromYoutube(source);
     store.saveRecipe(key, structured.recipe, structured.cost.usd, clientIp(c));
+    primeMoments(parsed.url, structured.recipe.steps);
     return c.json({ ...structured, cached: false });
   } catch (error) {
     if (error instanceof SourceError) return c.json({ error: error.message }, error.status as 400);
@@ -180,6 +206,30 @@ app.post("/api/source", async (c) => {
     );
   }
 });
+
+function primeMoments(url: string, steps: Recipe["steps"]) {
+  const compact: MomentStep[] = steps.slice(0, 14).map((step) => ({
+    id: step.id,
+    instruction: step.instruction,
+    hintSec: step.timestampSec,
+  }));
+  void alignMoments(url, compact).catch((error) => {
+    console.log(`align-failed ${error instanceof Error ? error.message : "unknown"}`);
+  });
+}
+
+function readMomentSteps(body: unknown): MomentStep[] {
+  if (!body || typeof body !== "object" || !("steps" in body) || !Array.isArray(body.steps)) return [];
+  return body.steps.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const row = item as { id?: unknown; instruction?: unknown; hintSec?: unknown };
+    const id = typeof row.id === "string" ? row.id : "";
+    const instruction = typeof row.instruction === "string" ? row.instruction : "";
+    if (!id || !instruction) return [];
+    const hint = typeof row.hintSec === "number" && Number.isFinite(row.hintSec) ? row.hintSec : null;
+    return [{ id, instruction, hintSec: hint }];
+  });
+}
 
 function cacheKey(platform: string, videoId: string) {
   return `${platform}:${videoId}`;

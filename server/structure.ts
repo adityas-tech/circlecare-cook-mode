@@ -42,6 +42,7 @@ Rules:
 - raw is the original phrase, not your rewrite.
 - If it is a recipe, steps must be a non-empty array. Each step needs instruction. Do not put the method anywhere else.
 - One or two sentences per step. Do not repeat the ingredient list in prose.
+- At most 12 steps. One short sentence per instruction. Do not repeat the ingredient list.
 - Return minified JSON on a single line. No markdown, no pretty printing, no commentary.
 
 Shape:
@@ -62,10 +63,13 @@ export async function structureFromYoutube(source: YoutubeSource): Promise<{ rec
   let cost = emptyCost(model);
 
   for (let attempt = 0; attempt < 2; attempt++) {
-    const prompt = attempt === 0 ? user : `${user}\n\nYour previous reply was invalid: ${lastError}\nReturn corrected JSON only.`;
+    const prompt =
+      attempt === 0
+        ? user
+        : `${user}\n\nYour previous reply was invalid: ${lastError}\nReturn corrected minified JSON only, at most 10 steps, one sentence each. No markdown.`;
     const result = await complete(key, model, prompt);
     cost = addCost(cost, result.cost);
-    const parsed = parseJson(result.text);
+    const parsed = parseModelJson(result.text);
     if (!parsed.ok) {
       lastError = parsed.error;
       console.log(`bad-json len=${result.text.length} head=${result.text.slice(0, 180)} tail=${result.text.slice(-180)}`);
@@ -97,7 +101,11 @@ export async function structureFromYoutube(source: YoutubeSource): Promise<{ rec
   }
 
   logCost(cost, source.videoId);
-  throw new Error(lastError);
+  throw new Error(
+    lastError === "Response was not JSON."
+      ? "That video's recipe came back incomplete. Try the link again."
+      : lastError,
+  );
 }
 
 function buildUserPrompt(source: YoutubeSource): string {
@@ -154,7 +162,7 @@ async function complete(key: string, model: string, user: string): Promise<{ tex
     body: JSON.stringify({
       model,
       temperature: 0.1,
-      max_tokens: 4500,
+      max_tokens: 12000,
       response_format: { type: "json_object" },
       messages: [
         { role: "system", content: SYSTEM },
@@ -189,13 +197,106 @@ async function complete(key: string, model: string, user: string): Promise<{ tex
   };
 }
 
-function parseJson(text: string): { ok: true; value: unknown } | { ok: false; error: string } {
+export function parseModelJson(text: string): { ok: true; value: unknown } | { ok: false; error: string } {
   const cleaned = text.trim().replace(/^```(?:json)?/i, "").replace(/```$/, "").trim();
-  try {
-    return { ok: true, value: JSON.parse(cleaned) };
-  } catch {
-    return { ok: false, error: "Response was not JSON." };
+  const start = cleaned.indexOf("{");
+  if (start < 0) return { ok: false, error: "Response was not JSON." };
+  const body = cleaned.slice(start);
+  const end = body.lastIndexOf("}");
+  const candidates = [body, end > 0 ? body.slice(0, end + 1) : "", repairTruncatedJson(body)];
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    try {
+      return { ok: true, value: JSON.parse(candidate) };
+    } catch {
+      // A cut-off reply is repaired below, or retried by the caller.
+    }
   }
+  return { ok: false, error: "Response was not JSON." };
+}
+
+function repairTruncatedJson(input: string): string {
+  let out = "";
+  const stack: string[] = [];
+  let inString = false;
+  let escape = false;
+  let expect: "value" | "key" | "colon" | "comma" = "value";
+
+  const dropDangling = () => {
+    out = out.replace(/,\s*$/, "");
+    if (expect === "colon") out = out.replace(/,?\s*"[^"]*"\s*$/, "");
+    else if (expect === "value") out = out.replace(/:\s*$/, ": null");
+  };
+
+  for (const ch of input) {
+    if (inString) {
+      out += ch;
+      if (escape) {
+        escape = false;
+        continue;
+      }
+      if (ch === "\\") {
+        escape = true;
+        continue;
+      }
+      if (ch === '"') {
+        inString = false;
+        expect = expect === "key" ? "colon" : "comma";
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      continue;
+    }
+    if (ch === "{") {
+      stack.push("{");
+      out += ch;
+      expect = "key";
+      continue;
+    }
+    if (ch === "[") {
+      stack.push("[");
+      out += ch;
+      expect = "value";
+      continue;
+    }
+    if (ch === "}" || ch === "]") {
+      if (stack.length) stack.pop();
+      out += ch;
+      expect = "comma";
+      continue;
+    }
+    if (ch === ":") {
+      out += ch;
+      expect = "value";
+      continue;
+    }
+    if (ch === ",") {
+      out += ch;
+      expect = stack.at(-1) === "[" ? "value" : "key";
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      out += ch;
+      continue;
+    }
+    out += ch;
+    if (expect === "value") expect = "comma";
+  }
+
+  if (inString) {
+    out += '"';
+    expect = expect === "key" ? "colon" : "comma";
+  }
+  dropDangling();
+  while (stack.length) {
+    dropDangling();
+    out += stack.pop() === "{" ? "}" : "]";
+    expect = "comma";
+  }
+  return out.replace(/,\s*([}\]])/g, "$1");
 }
 
 function emptyCost(model: string): CostLine {

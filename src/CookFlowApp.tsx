@@ -65,7 +65,7 @@ const RECIPES = [
     sourceType: 'youtube',
     sourceLabel: 'YouTube • 12m video',
     demoTag: '8h soak warning',
-    sourceUrl: 'https://www.youtube.com/watch?v=VKizSq2_ZNs',
+    sourceUrl: 'https://www.youtube.com/watch?v=chole-masala-demo',
     servingsBase: 4,
     realPrepMins: 25,
     realCookMins: 40,
@@ -230,7 +230,7 @@ const RECIPES = [
     sourceType: 'instagram',
     sourceLabel: 'IG Reel • 45s',
     demoTag: 'Fast wok cook',
-    sourceUrl: 'https://www.instagram.com/reel/DcBcvrNpotz/',
+    sourceUrl: 'https://www.instagram.com/reel/chili-garlic-noodles-demo/',
     servingsBase: 2,
     realPrepMins: 10,
     realCookMins: 8,
@@ -320,7 +320,7 @@ const RECIPES = [
     sourceType: 'instagram',
     sourceLabel: 'IG Reel • 55s',
     demoTag: 'Induction/Gas friendly',
-    sourceUrl: 'https://www.youtube.com/shorts/-TaqL0sukqQ',
+    sourceUrl: 'https://www.instagram.com/reel/crispy-garlic-butter-paneer/',
     servingsBase: 2,
     realPrepMins: 12,
     realCookMins: 15,
@@ -479,6 +479,7 @@ function toCookFlowRecipe(recipe) {
     sourceLabel: recipe.readFrom || 'Video',
     demoTag: recipe.confidence || 'extracted',
     sourceUrl: recipe.source?.url || '',
+    live: true,
     servingsBase,
     realPrepMins: recipe.prepMin || recipe.totalTimeMin || 15,
     realCookMins: recipe.cookMin || recipe.totalTimeMin || 20,
@@ -511,6 +512,7 @@ function toCookFlowRecipe(recipe) {
       isEstimated: item.kind === 'estimated' || item.kind === 'unspecified',
     })),
     steps: (recipe.steps || []).map((step, index) => ({
+      id: step.id || `step-${index + 1}`,
       stepNumber: index + 1,
       vessel: step.vessel || 'Pan',
       timestamp: step.timestampSec != null ? formatTime(step.timestampSec) : '—',
@@ -732,6 +734,8 @@ export default function App() {
   const [wakeLockActive, setWakeLockActive] = useState(false);
   const [showClipPreview, setShowClipPreview] = useState(false);
   const [clipStatus, setClipStatus] = useState('idle');
+  const [moments, setMoments] = useState({});
+  const [momentsStatus, setMomentsStatus] = useState('idle');
   const [helpOpen, setHelpOpen] = useState(false);
 
   // Voice & Audio State
@@ -742,6 +746,36 @@ export default function App() {
 
   const recognitionRef = useRef(null);
   const wakeLockRef = useRef(null);
+
+  useEffect(() => {
+    if (!activeRecipe?.live || !activeRecipe.sourceUrl) {
+      setMoments({});
+      setMomentsStatus('idle');
+      return;
+    }
+    let cancelled = false;
+    setMoments({});
+    setMomentsStatus('loading');
+    postJson('/api/moments', {
+      url: activeRecipe.sourceUrl,
+      steps: (activeRecipe.steps || []).map((item) => ({
+        id: item.id || String(item.stepNumber),
+        instruction: item.instruction,
+        hintSec: item.clipAt ?? null,
+      })),
+    })
+      .then((data) => {
+        if (cancelled) return;
+        setMoments(data?.moments || {});
+        setMomentsStatus(data?.aligned === false ? 'error' : 'ready');
+      })
+      .catch(() => {
+        if (!cancelled) setMomentsStatus('error');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRecipe]);
 
   useEffect(() => {
     if (recipeMentionsHeat(activeRecipe, equipment)) return;
@@ -1282,12 +1316,12 @@ export default function App() {
       : 'ring-1 ring-slate-800';
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col items-center justify-center p-0 sm:p-4 font-sans selection:bg-amber-500/30">
+    <div className="h-dvh max-h-dvh w-full bg-slate-950 text-slate-100 flex flex-col overflow-hidden font-sans selection:bg-amber-500/30">
       {/* ====================================================================
           TOP NAVIGATION BAR (Visible on Screens 2 & 3)
       ==================================================================== */}
       {screen !== 'landing' && (
-        <div className="w-full max-w-md px-3 py-2.5 flex items-center justify-between gap-2 bg-slate-950/95 sticky top-0 z-20 sm:mb-2">
+        <div className="w-full max-w-md mx-auto px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 flex items-center justify-between gap-2 bg-slate-950 shrink-0 z-20">
           {/* Left: + New Link */}
           <button
             onClick={handleReturnToLanding}
@@ -1366,7 +1400,7 @@ export default function App() {
           MAIN MOBILE-FIRST APPLICATION SHELL
       ==================================================================== */}
       <div
-        className={`w-full max-w-md min-h-[780px] sm:rounded-[2rem] overflow-hidden flex flex-col relative transition-all duration-300 ${
+        className={`w-full max-w-md mx-auto flex-1 min-h-0 overflow-hidden flex flex-col relative transition-all duration-300 ${
           screen === 'cook'
             ? `bg-[#0d1117] text-slate-100 ${ambientWrapperClass}`
             : screen === 'prep'
@@ -1378,7 +1412,7 @@ export default function App() {
             SCREEN 1: LANDING & URL INPUT (DEFAULT INITIAL VIEW)
         ================================================================== */}
         {screen === 'landing' && (
-          <div className="flex flex-col flex-1 p-5 justify-between">
+          <div className="flex flex-col flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] justify-between">
             {/* Header */}
             <div className="space-y-6 pt-2">
               <div className="flex items-center gap-3">
@@ -1477,7 +1511,7 @@ export default function App() {
                           setInputError('');
                         }}
                         placeholder="Paste Instagram Reel or YouTube URL..."
-                        className="w-full bg-slate-950 border border-slate-700 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 rounded-2xl pl-4 pr-20 py-4 text-sm text-white placeholder:text-slate-500 outline-none transition-all"
+                        className="w-full bg-slate-950 border border-slate-700 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 rounded-2xl pl-4 pr-20 py-4 text-base text-white placeholder:text-slate-500 outline-none transition-all"
                       />
                       <button
                         type="button"
@@ -1594,8 +1628,8 @@ export default function App() {
             SCREEN 2: REALITY CHECK & PREP TIMELINE
         ================================================================== */}
         {screen === 'prep' && (
-          <div className="flex flex-col h-full flex-1">
-            <div className="p-5 pb-24 space-y-5 overflow-y-auto flex-1">
+          <div className="flex flex-col flex-1 min-h-0">
+            <div className="p-5 space-y-5 overflow-y-auto overscroll-y-contain flex-1 min-h-0">
               {/* Dish Summary Card */}
               <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200/80 space-y-3">
                 <div>
@@ -1849,7 +1883,7 @@ export default function App() {
             </div>
 
             {/* Sticky Bottom CTA */}
-            <div className="absolute bottom-0 inset-x-0 p-4 bg-gradient-to-t from-[#faf8f5] via-[#faf8f5] to-transparent">
+            <div className="shrink-0 sticky bottom-0 z-20 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] bg-[#faf8f5] border-t border-slate-200">
               <button
                 onClick={() => {
                   setScreen('cook');
@@ -1868,7 +1902,8 @@ export default function App() {
             SCREEN 3: HANDS-FREE COOK MODE
         ================================================================== */}
         {screen === 'cook' && (
-          <div className="flex flex-col flex-1 justify-between p-4 space-y-3 relative">
+          <div className="flex flex-col flex-1 min-h-0 relative">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4 space-y-3">
             {/* FIXED TOP HUD */}
             <div className="space-y-2.5 z-10">
               <div className="flex items-center justify-between text-xs">
@@ -1996,43 +2031,62 @@ export default function App() {
               </div>
 
               {/* TARGET LOOK / DONENESS CUE STRIP */}
-              <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3 flex items-center gap-3">
-                {showClipPreview && activeRecipe.sourceUrl?.startsWith('http') ? (
+              {(() => {
+                const momentKey = step.id || String(step.stepNumber);
+                const matched = moments[momentKey];
+                const clipSecond = Number.isFinite(matched) ? matched : null;
+                const showVideo = Boolean(activeRecipe.live && activeRecipe.sourceUrl?.startsWith('http') && clipSecond != null);
+                return (
+              <div className="bg-slate-900/90 border border-slate-800 rounded-2xl overflow-hidden">
+                {showVideo ? (
                   <video
-                    key={`${activeRecipe.sourceUrl}-${step.timestamp}`}
-                    src={`/api/clip?url=${encodeURIComponent(activeRecipe.sourceUrl)}&t=${timestampToSeconds(step.clipAt ?? step.timestamp)}`}
+                    key={`${activeRecipe.sourceUrl}-${momentKey}-${clipSecond}`}
+                    src={`/api/clip?url=${encodeURIComponent(activeRecipe.sourceUrl)}&t=${clipSecond}`}
                     autoPlay
                     muted
                     loop
                     playsInline
                     onLoadStart={() => setClipStatus('loading')}
-                    onCanPlay={() => setClipStatus('ready')}
+                    onCanPlay={(event) => {
+                      setClipStatus('ready');
+                      event.currentTarget.play().catch(() => {});
+                    }}
                     onError={() => setClipStatus('error')}
-                    className="relative w-full max-w-[220px] h-28 rounded-xl object-cover bg-black"
+                    onClick={(event) => event.currentTarget.play().catch(() => {})}
+                    className="w-full aspect-video bg-black object-cover"
                   />
-                ) : (
-                  <VisualDonenessPreview theme={step.visualTheme} isPlaying={false} />
-                )}
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between gap-2 mb-0.5">
-                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-amber-400 flex items-center gap-1">
-                      <Eye className="w-3.5 h-3.5" /> Target Look
+                ) : activeRecipe.live ? (
+                  <div className="w-full aspect-video bg-black flex flex-col items-center justify-center gap-2 text-slate-400">
+                    {momentsStatus === 'loading' || clipStatus === 'loading' ? (
+                      <Loader2 className="w-5 h-5 animate-spin text-amber-400" />
+                    ) : (
+                      <Eye className="w-5 h-5" />
+                    )}
+                    <span className="text-xs font-semibold px-4 text-center">
+                      {momentsStatus === 'loading'
+                        ? 'Finding this moment in the video…'
+                        : 'No clear shot of this step'}
                     </span>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">
-                        Video {step.timestamp}
-                      </span>
-                      <button
-                        onClick={() => setShowClipPreview((p) => !p)}
-                        className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30"
-                      >
-                        {showClipPreview ? (clipStatus === 'loading' ? 'Loading' : 'Stop') : '4s Clip'}
-                      </button>
-                    </div>
                   </div>
-                  <p className="text-xs text-slate-300 leading-snug">{step.donenessCue}</p>
-                </div>
+                ) : (
+                  <div className="p-3 flex items-center gap-3">
+                    <VisualDonenessPreview theme={step.visualTheme} isPlaying={false} />
+                    <p className="text-xs text-slate-300 leading-snug flex-1">{step.donenessCue}</p>
+                  </div>
+                )}
+                {activeRecipe.live ? (
+                  <div className="px-3 py-2.5 flex items-start justify-between gap-2">
+                    <p className="text-xs text-slate-300 leading-snug">{step.donenessCue}</p>
+                    {showVideo ? (
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700 shrink-0">
+                        {clipStatus === 'loading' ? 'Loading' : 'From the video'}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
+                );
+              })()}
 
               {step.parallelTask && step.timerSeconds > 180 && (
                 <div className="bg-indigo-950/50 border border-indigo-500/30 rounded-2xl p-3">
@@ -2118,10 +2172,12 @@ export default function App() {
               )}
             </div>
 
+            </div>
+
             {/* ==============================================================
                 BOTTOM CONTROL ZONE
             ============================================================== */}
-            <div className="space-y-2.5 pt-1 z-10">
+            <div className="shrink-0 sticky bottom-0 z-20 space-y-2.5 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-[#0d1117] border-t border-slate-800">
               {voiceFeedback && (
                 <div className="text-center text-xs font-bold text-amber-300 bg-amber-500/15 border border-amber-500/30 rounded-lg py-1 px-3">
                   🎙️ {voiceFeedback}
