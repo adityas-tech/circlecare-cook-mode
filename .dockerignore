@@ -1,7 +1,14 @@
 node_modules
 dist
-data
-.env
 .git
+.env
+.env.*
+data
 tmp
 *.sqlite
+*.sqlite-journal
+.DS_Store
+*.log
+coverage
+.vercel
+.fly

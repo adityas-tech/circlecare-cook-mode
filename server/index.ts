@@ -340,6 +340,6 @@ if (existsSync("dist/index.html")) {
 
 const port = Number(process.env.PORT) || 8787;
 
-serve({ fetch: app.fetch, port }, () => {
-  console.log(`cook-mode api on http://localhost:${port}`);
+serve({ fetch: app.fetch, port, hostname: "0.0.0.0" }, () => {
+  console.log(`cook-mode api on http://0.0.0.0:${port}`);
 });
