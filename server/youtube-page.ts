@@ -98,7 +98,7 @@ async function fetchPageOnce(key: string, videoId: string): Promise<{ text: stri
     signal: AbortSignal.timeout(30000),
     body: JSON.stringify({
       model,
-      max_output_tokens: 32,
+      max_output_tokens: 128,
       tool_choice: "required",
       tools: [
         {
@@ -110,7 +110,7 @@ async function fetchPageOnce(key: string, videoId: string): Promise<{ text: stri
           },
         },
       ],
-      input: `Call web_fetch now on https://www.youtube.com/watch?v=${videoId}. Do not refuse.`,
+      input: `Fetch https://www.youtube.com/watch?v=${videoId}`,
     }),
   });
   const body = (await response.json().catch(() => null)) as { error?: { message?: string }; usage?: { cost?: number } } | null;
