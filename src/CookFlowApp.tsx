@@ -573,6 +573,29 @@ function recipeHeatLine(recipe) {
   return [...bySource.entries()].map(([label, texts]) => `${label}: ${texts.join(', ')}`).join(' · ');
 }
 
+function pickSpeakableVoice(voices) {
+  const blocked = /premium|enhanced|siri|eddy|flo|reed|sandy|shelley|grandma|grandpa|superstar|bells|boing|bubbles|bahh|bad news|good news|cellos|trinoids|zarvox|whisper|organ|jester|junior|wobble|rocko/i;
+  const usable = (voices || []).filter(
+    (voice) => /^en/i.test(voice.lang || '') && voice.localService && !blocked.test(voice.name || '')
+  );
+  return (
+    usable.find((voice) => voice.name === 'Samantha') ||
+    usable.find((voice) => voice.name === 'Alex') ||
+    usable.find((voice) => voice.name === 'Daniel') ||
+    usable.find((voice) => voice.name === 'Karen') ||
+    usable.find((voice) => /google us english/i.test(voice.name || '')) ||
+    usable[0] ||
+    null
+  );
+}
+
+function nudgeSpeech(synth) {
+  try {
+    synth.pause();
+    synth.resume();
+  } catch {}
+}
+
 function detectPlatform(url) {
   const lower = (url || '').toLowerCase();
   if (lower.includes('youtube.com') || lower.includes('youtu.be')) return 'youtube';
@@ -1164,11 +1187,9 @@ export default function App() {
     utter.rate = 0.95;
     utter.volume = 1;
     utter.lang = 'en-US';
-    const voices = synth.getVoices();
-    const voice =
-      voices.find((item) => item.localService && /^en/i.test(item.lang || '')) ||
-      voices.find((item) => /^en/i.test(item.lang || ''));
+    const voice = pickSpeakableVoice(synth.getVoices());
     if (voice) utter.voice = voice;
+    let started = false;
     const releaseMic = () => {
       if (token !== speakToken.current) return;
       speakingRef.current = false;
@@ -1178,11 +1199,14 @@ export default function App() {
         } catch {}
       }
     };
+    utter.onstart = () => {
+      started = true;
+    };
     utter.onerror = (event) => {
       if (token !== speakToken.current) return;
       const code = event?.error;
       if (code === 'interrupted' || code === 'canceled' || code === 'aborted') return;
-      speakingRef.current = false;
+      releaseMic();
       if (code === 'not-allowed') {
         setVoiceFeedback('Chrome blocked the voice. Tap the speaker. If it stays quiet, click the lock by the address bar and set Sound to Allow.');
         return;
@@ -1193,9 +1217,26 @@ export default function App() {
 
     const start = () => {
       if (token !== speakToken.current) return;
-      if (synth.paused) synth.resume();
+      synth.resume();
       synth.speak(utter);
+      // Chrome on Mac queues speech and never starts it unless the engine is nudged.
+      window.setTimeout(() => nudgeSpeech(synth), 40);
+      window.setTimeout(() => {
+        if (token !== speakToken.current || started) return;
+        nudgeSpeech(synth);
+      }, 250);
+      window.setTimeout(() => {
+        if (token !== speakToken.current || started) return;
+        releaseMic();
+      }, 900);
     };
+    const keepAlive = window.setInterval(() => {
+      if (token !== speakToken.current || !synth.speaking) {
+        window.clearInterval(keepAlive);
+        return;
+      }
+      nudgeSpeech(synth);
+    }, 10000);
     if (synth.speaking || synth.pending) {
       synth.cancel();
       window.setTimeout(start, 80);
