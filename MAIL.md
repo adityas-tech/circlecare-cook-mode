@@ -2,7 +2,7 @@
 
 Copy the block below. Fill in the name in the To line. Do not attach `.env` or the `data/` folder.
 
-The live URL is the one gap that will be noticed first. This mail says the reviewed build is the repo, running locally, and that the old Fly link is not this build. If you deploy this commit before sending, replace that paragraph with the new URL and delete the sentence about Fly.
+The live URL is this build. Send it.
 
 ---
 
@@ -22,7 +22,12 @@ cp .env.example .env
 # add OPENROUTER_API_KEY
 pnpm dev
 
-The app is at http://localhost:5173. Paste a YouTube or Instagram link, or open a sample dish. Prep Check is the ingredient list. Cook Mode is one step at a time. Voice can say next, back, repeat, stop, timer, "prep check", and "cook mode". If the video did not cover a question, it says so.
+Live app:
+https://circlecare-cook-mode.fly.dev/
+
+Paste a YouTube or Instagram link, or open a sample dish. Prep Check is the ingredient list. Cook Mode is one step at a time. Voice can say next, back, repeat, stop, timer, "prep check", and "cook mode". If the video did not cover a question, it says so.
+
+The same app can be run locally with the commands above, at http://localhost:5173.
 
 What to read, in this order:
 - WRITEUP.md — one page
@@ -31,7 +36,7 @@ What to read, in this order:
 - SESSION.md
 - GAPS.md — what is not done
 
-I am not sending the Fly URL. https://circlecare-cook-mode.fly.dev/ is an earlier build. The phone screen, voice, and target-look clips are in the repo above and are not on that host. I would rather you run this commit than review the old deploy.
+The live URL above is this build, not an earlier one. The phone screen, voice, heat line, and target-look clips are on that host. GitHub Pages is only the screen and cannot read a new link.
 
 What is in the test set: a captioned YouTube recipe, a Short with almost no caption, an Instagram reel whose caption is the recipe, a video that is not a recipe, a silent video that was refused, a pasted caption with an overnight soak, and a reel that does not exist.
 

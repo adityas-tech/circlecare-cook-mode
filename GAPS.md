@@ -14,10 +14,10 @@ Checked against the must-ship list in [PRD.md](PRD.md).
 - Build log: [BUILDLOG.md](BUILDLOG.md)
 - Session log: [SESSION.md](SESSION.md)
 - Five real videos with a verdict, including a Short, a captioned reel, a non-recipe, and a silent video that was refused: [TESTSET.md](TESTSET.md)
+- Live URL of this build: https://circlecare-cook-mode.fly.dev/. The phone screen, voice, heat line, and target-look clips are on that host. GitHub Pages is the screen only and cannot read a new link.
 
 ## Required, and missing
 
-- **Live URL of this build.** `https://circlecare-cook-mode.fly.dev/` is an earlier deploy. The phone UI, voice, heat line, and target-look clips are local only, at http://127.0.0.1:5173/. Do not send the Fly link as if it were this build.
 - **YouTube, spoken only, with a sponsor intro.** Not in the test set.
 - **Reel that is mostly on-screen text.** Not in the test set. Frames exist in the pipeline. They were not recorded against a reel whose recipe is only on screen.
 - **Refresh keeps the step.** The first client stored progress in the browser. The current kitchen screen does not. A refresh returns to the start.
