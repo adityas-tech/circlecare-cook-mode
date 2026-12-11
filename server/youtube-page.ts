@@ -71,6 +71,23 @@ async function fetchOEmbed(videoId: string): Promise<{ title: string; author: st
 }
 
 async function fetchPage(key: string, videoId: string): Promise<{ text: string; usd: number }> {
+  let usd = 0;
+  let last = "empty";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const page = await fetchPageOnce(key, videoId);
+      usd += page.usd;
+      if (usablePageText(page.text)) return { text: page.text, usd };
+      last = "thin";
+    } catch (error) {
+      last = error instanceof Error ? error.message : "failed";
+    }
+  }
+  console.log(`youtube-page-failed video=${videoId} reason=${last}`);
+  throw new SourceError(BOT_WALL_MESSAGE, 422, true);
+}
+
+async function fetchPageOnce(key: string, videoId: string): Promise<{ text: string; usd: number }> {
   const model = process.env.OPENROUTER_MODEL || "google/gemini-2.5-flash-lite";
   const response = await fetch("https://openrouter.ai/api/v1/responses", {
     method: "POST",
@@ -96,8 +113,10 @@ async function fetchPage(key: string, videoId: string): Promise<{ text: string; 
       input: `Call web_fetch now on https://www.youtube.com/watch?v=${videoId}. Do not refuse.`,
     }),
   });
-  const body = (await response.json().catch(() => null)) as { usage?: { cost?: number } } | null;
-  if (!response.ok || !body) throw new SourceError(BOT_WALL_MESSAGE, 422, true);
+  const body = (await response.json().catch(() => null)) as { error?: { message?: string }; usage?: { cost?: number } } | null;
+  if (!response.ok || !body) {
+    throw new Error(body?.error?.message || `page read ${response.status}`);
+  }
   const usd = typeof body.usage?.cost === "number" ? body.usage.cost : 0.001;
   return { text: pageTextFromResponses(body), usd };
 }
