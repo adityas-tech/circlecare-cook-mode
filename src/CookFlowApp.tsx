@@ -619,6 +619,46 @@ function pickSpeakableVoice(voices) {
   );
 }
 
+function encodeWav(samples, sampleRate) {
+  const buffer = new ArrayBuffer(44 + samples.length * 2);
+  const view = new DataView(buffer);
+  const write = (offset, text) => {
+    for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i));
+  };
+  write(0, 'RIFF');
+  view.setUint32(4, 36 + samples.length * 2, true);
+  write(8, 'WAVE');
+  write(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  write(36, 'data');
+  view.setUint32(40, samples.length * 2, true);
+  let offset = 44;
+  for (let i = 0; i < samples.length; i++) {
+    const sample = Math.max(-1, Math.min(1, samples[i]));
+    view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+    offset += 2;
+  }
+  let binary = '';
+  const bytes = new Uint8Array(buffer);
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary);
+}
+
+function downsample(input, inputRate, outputRate) {
+  if (outputRate >= inputRate) return input;
+  const ratio = inputRate / outputRate;
+  const length = Math.floor(input.length / ratio);
+  const output = new Float32Array(length);
+  for (let i = 0; i < length; i++) output[i] = input[Math.floor(i * ratio)];
+  return output;
+}
+
 function nudgeSpeech(synth) {
   try {
     synth.pause();
@@ -1193,6 +1233,7 @@ export default function App() {
   // SPEECH SYNTHESIS & VOICE COMMANDS
   // ==========================================================================
   const speakToken = useRef(0);
+  const speakTimers = useRef([]);
   const speakingRef = useRef(false);
   const lastSpokenRef = useRef('');
 
@@ -1202,6 +1243,8 @@ export default function App() {
       setVoiceFeedback('This browser cannot read aloud.');
       return;
     }
+    speakTimers.current.forEach((id) => window.clearTimeout(id));
+    speakTimers.current = [];
     const token = speakToken.current + 1;
     speakToken.current = token;
     const line = String(text || '').replace(/\s+/g, ' ').trim();
@@ -1209,6 +1252,10 @@ export default function App() {
 
     speakingRef.current = true;
     lastSpokenRef.current = line;
+    try {
+      synth.pause();
+      synth.cancel();
+    } catch {}
 
     const utter = new SpeechSynthesisUtterance(line);
     utter.rate = 0.92;
@@ -1242,17 +1289,27 @@ export default function App() {
     };
     utter.onend = releaseMic;
 
+    const later = (fn, ms) => {
+      const id = window.setTimeout(fn, ms);
+      speakTimers.current.push(id);
+    };
     const start = () => {
       if (token !== speakToken.current) return;
+      try {
+        synth.cancel();
+      } catch {}
       synth.resume();
       synth.speak(utter);
-      // Chrome on Mac queues speech and never starts it unless the engine is nudged.
-      window.setTimeout(() => nudgeSpeech(synth), 40);
-      window.setTimeout(() => {
+      // Chrome on Mac keeps the old line going unless the engine is cut, then nudged.
+      later(() => {
+        if (token !== speakToken.current) return;
+        nudgeSpeech(synth);
+      }, 50);
+      later(() => {
         if (token !== speakToken.current || started) return;
         nudgeSpeech(synth);
       }, 250);
-      window.setTimeout(() => {
+      later(() => {
         if (token !== speakToken.current || started) return;
         releaseMic();
       }, 900);
@@ -1264,12 +1321,7 @@ export default function App() {
       }
       nudgeSpeech(synth);
     }, 10000);
-    if (synth.speaking || synth.pending) {
-      synth.cancel();
-      window.setTimeout(start, 80);
-    } else {
-      start();
-    }
+    later(start, 70);
   }, [micEnabled, screen]);
 
   const speakStep = useCallback((stepObj) => {
@@ -1395,6 +1447,38 @@ export default function App() {
 
   const commandRef = useRef(handleVoiceCommand);
   commandRef.current = handleVoiceCommand;
+  const cookContextRef = useRef({});
+  cookContextRef.current = { activeRecipe, scale, step };
+  const heardRef = useRef(() => {});
+  heardRef.current = (heard) => {
+    const action = heard?.action;
+    if (!action || action === 'ignore') return;
+    if (heard.transcript) setVoiceFeedback(`Heard: ${heard.transcript}`);
+    if (action === 'next') {
+      playKitchenChime('tap');
+      goNextStep();
+    } else if (action === 'back') {
+      playKitchenChime('tap');
+      goPrevStep();
+    } else if (action === 'repeat') {
+      speakStep(step);
+    } else if (action === 'timer') {
+      const seconds = stepClock(step);
+      startOrResumeTimer(step.stepNumber, seconds);
+      speak(`Timer started for ${formatTime(seconds)}.`);
+    } else if (action === 'pause') {
+      pauseTimer(step.stepNumber);
+      speak('Paused.');
+    } else if (action === 'stop') {
+      commandRef.current('stop');
+    } else if (action === 'answer') {
+      const reply = heard.say || "I'm not sure. The video didn't cover that. Check the original recipe.";
+      setVoiceFeedback(reply);
+      speak(reply);
+    } else if (heard.transcript) {
+      commandRef.current(heard.transcript);
+    }
+  };
 
   const turnMicOn = async () => {
     speak('Listening. Ask me to repeat, or ask about this step.');
@@ -1442,18 +1526,12 @@ export default function App() {
     recognition.onresult = (event) => {
       const last = event.results[event.results.length - 1];
       if (!last) return;
-      const heard = [];
-      for (let i = 0; i < last.length; i++) heard.push(last[i].transcript);
-      if (heard.some((line) => isStopPhrase(line))) {
-        commandRef.current(heard.find((line) => isStopPhrase(line)));
-        return;
+      for (let i = 0; i < last.length; i++) {
+        if (isStopPhrase(last[i].transcript)) {
+          commandRef.current('stop');
+          return;
+        }
       }
-      if (!last.isFinal) return;
-      const spoken = (lastSpokenRef.current || '').toLowerCase();
-      const best = heard.find((line) => /\b(next|back|repeat|timer|pause)\b/i.test(line)) || heard[0];
-      const clean = String(best || '').toLowerCase();
-      if (spoken && clean.length > 12 && spoken.includes(clean.slice(0, 24))) return;
-      commandRef.current(best);
     };
     recognition.onerror = (event) => {
       const code = event?.error;
@@ -1490,6 +1568,114 @@ export default function App() {
         recognition.stop();
       } catch {}
       if (recognitionRef.current === recognition) recognitionRef.current = null;
+    };
+  }, [micEnabled, screen]);
+
+  useEffect(() => {
+    if (!micEnabled || screen !== 'cook') return;
+    let stopped = false;
+    let hearing = false;
+    let audioContext;
+    let processor;
+    let stream;
+    const chunks = [];
+    let speechMs = 0;
+    let silenceMs = 0;
+    let noise = 0.012;
+
+    const flush = async () => {
+      if (stopped || hearing || chunks.length < 4) return;
+      const taken = chunks.splice(0, chunks.length);
+      const merged = new Float32Array(taken.reduce((sum, chunk) => sum + chunk.length, 0));
+      let offset = 0;
+      for (const chunk of taken) {
+        merged.set(chunk, offset);
+        offset += chunk.length;
+      }
+      const samples = downsample(merged, audioContext.sampleRate, 16000);
+      if (samples.length < 16000 * 0.35) return;
+      hearing = true;
+      setVoiceFeedback('Hearing you…');
+      try {
+        const current = cookContextRef.current;
+        const heat = videoHeat(current.step);
+        const data = await postJson('/api/hear', {
+          audio: encodeWav(samples, 16000),
+          dish: current.activeRecipe.title,
+          step: instructionToPlainText(current.step.instruction, current.scale),
+          heat: heat ? `${heat.label}, ${heat.text}` : '',
+          doneness: current.step.donenessCue || '',
+          ingredients: (current.activeRecipe.ingredients || []).map(
+            (item) => `${formatQuantity(item.qty)} ${item.unit} ${item.name}`
+          ),
+          steps: (current.activeRecipe.steps || []).map((item) => instructionToPlainText(item.instruction, 1)),
+          justSaid: lastSpokenRef.current,
+        });
+        if (!stopped) heardRef.current(data);
+      } catch {
+        if (!stopped) setVoiceFeedback("I didn't catch that. Say it once more.");
+      } finally {
+        hearing = false;
+      }
+    };
+
+    const start = async () => {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
+        });
+      } catch {
+        setVoiceFeedback('Allow the microphone for this site, then tap Voice again.');
+        setMicEnabled(false);
+        return;
+      }
+      if (stopped) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      audioContext = new AudioContext();
+      if (audioContext.state === 'suspended') await audioContext.resume();
+      const source = audioContext.createMediaStreamSource(stream);
+      processor = audioContext.createScriptProcessor(4096, 1, 1);
+      processor.onaudioprocess = (event) => {
+        const input = event.inputBuffer.getChannelData(0);
+        let sum = 0;
+        for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
+        const level = Math.sqrt(sum / input.length);
+        const sliceMs = (input.length / audioContext.sampleRate) * 1000;
+        if (speechMs === 0) noise = noise * 0.95 + level * 0.05;
+        const talking = level > Math.max(0.015, noise * 3.5);
+        if (talking) {
+          speechMs += sliceMs;
+          silenceMs = 0;
+          chunks.push(new Float32Array(input));
+        } else if (speechMs > 0) {
+          silenceMs += sliceMs;
+          chunks.push(new Float32Array(input));
+          if (silenceMs > 650 || speechMs > 6000) {
+            speechMs = 0;
+            silenceMs = 0;
+            void flush();
+          }
+        }
+      };
+      const silent = audioContext.createGain();
+      silent.gain.value = 0;
+      source.connect(processor);
+      processor.connect(silent);
+      silent.connect(audioContext.destination);
+    };
+    void start();
+
+    return () => {
+      stopped = true;
+      try {
+        processor?.disconnect();
+      } catch {}
+      try {
+        audioContext?.close();
+      } catch {}
+      stream?.getTracks().forEach((track) => track.stop());
     };
   }, [micEnabled, screen]);
 

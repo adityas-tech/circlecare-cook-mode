@@ -7,6 +7,7 @@ import type { Recipe } from "../shared/recipe.ts";
 import { parseVideoUrl } from "../shared/url.ts";
 import { alignMoments, type MomentStep } from "./align.ts";
 import { answerCook, NOT_SURE } from "./ask.ts";
+import { hearCook } from "./hear.ts";
 import { ensureClip } from "./clip.ts";
 import { addFrameText } from "./frames.ts";
 import { fetchInstagramSource } from "./instagram.ts";
@@ -22,6 +23,36 @@ const store = openStore();
 const app = new Hono();
 
 app.get("/api/health", (c) => c.json({ ok: true, service: "cook-mode" }));
+
+app.post("/api/hear", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const row = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+  const audio = typeof row.audio === "string" ? row.audio : "";
+  if (audio.length < 1000) return c.json({ transcript: "", action: "ignore", say: "" });
+  const blocked = spendGuard(store, clientIp(c));
+  if (blocked) {
+    return c.json({
+      transcript: "",
+      action: "answer",
+      say: "I'm not sure right now. Check the original recipe.",
+    });
+  }
+  try {
+    const heard = await hearCook({
+      wavBase64: audio.replace(/^data:audio\/wav;base64,/, ""),
+      dish: typeof row.dish === "string" ? row.dish : "",
+      step: typeof row.step === "string" ? row.step : "",
+      heat: typeof row.heat === "string" ? row.heat : "",
+      doneness: typeof row.doneness === "string" ? row.doneness : "",
+      ingredients: stringList(row.ingredients),
+      steps: stringList(row.steps),
+      justSaid: typeof row.justSaid === "string" ? row.justSaid : "",
+    });
+    return c.json(heard);
+  } catch {
+    return c.json({ transcript: "", action: "ignore", say: "" });
+  }
+});
 
 app.post("/api/ask", async (c) => {
   const body = await c.req.json().catch(() => null);
